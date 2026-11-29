@@ -4,7 +4,7 @@
 
 最低 Android 8.0（API 26），目标 API 35。Release 为 `app.zhinengtika.nativeapp`，Debug 为 `app.zhinengtika.nativeapp.debug`，版本 `1.0.5` / `10005`。Release 沿用 1.0.0 签名，可保留数据覆盖升级；旧版最多 100 张的本机离线库会自动迁移。包名设计支持与旧 Qt 版共存，数据分别保存。
 
-1.0.5 新增离线题卡收藏、继续阅读和单题重点标记：列表与阅读页星标收藏，首页“我的收藏”和“继续上次阅读”，逐卡记住题号/页签；重点、有疑问、待复习可多选、筛选和跳转。学习记录进入加密备份 v2，同时可读取 1.0.4 的 v1 备份；恢复 v1 后学习记录为空。操作与同编号更新规则见[离线资料库说明](docs/offline-library.md)。本轮为本地交付，尚未发布 GitHub。
+1.0.5 新增离线题卡收藏、继续阅读和单题重点标记：列表与阅读页星标收藏，首页“我的收藏”和“继续上次阅读”，逐卡记住题号/页签；重点、有疑问、待复习可多选、筛选和跳转。学习记录进入加密备份 v2，同时可读取 1.0.4 的 v1 备份；恢复 v1 后学习记录为空。操作与同编号更新规则见[离线资料库说明](docs/offline-library.md)。已发布 GitHub：[原生版 1.0.5 发布页](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.5)。
 
 1.0.4 新增“检查原生版更新”和“备份与恢复”：仅检查 `native-vN.N.N` 原生稳定发布，提供发布页下载入口；通过独立口令加密 `.ntkb` 文件保存离线题卡、目录和主题，支持重新安装或换机后恢复。恢复会整体替换离线库，账号和在线数据不进入备份。操作步骤与限制见[更新与备份说明](docs/backup-and-updates.md)，本轮验证见[测试报告](TESTING.md)。
 
@@ -18,7 +18,7 @@
 
 ## 使用
 
-当前 1.0.5 为本地构建交付，可直接覆盖升级原生版 1.0.0–1.0.4；不要先卸载。最新公开版仍可从 [原生版 1.0.4 发布页](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.4) 下载 [Release APK](https://github.com/2034974607/ZhiNengTiKa/releases/download/native-v1.0.4/ZhiNengTiKa-native-1.0.4-release.apk)。可覆盖升级原生版 1.0.0–1.0.3，**不要先卸载**，卸载会删除加密私有数据。发布页同时提供 Debug、UI 测试 APK、完整源码、静态验证报告、构建来源清单和 SHA-256 校验文件。旧 Qt 版使用不同包名和签名，需要单独安装原生版；通用 `releases/latest` 继续保留给 Qt `v1.8.1`。
+原生 1.0.5 已在 [GitHub 发布页](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.5) 提供 [Release APK](https://github.com/2034974607/ZhiNengTiKa/releases/download/native-v1.0.5/ZhiNengTiKa-native-1.0.5-release.apk)，可直接覆盖升级原生版 1.0.0–1.0.4；不要先卸载。发布页同时提供 Debug、AndroidTest、完整源码与验证证据及 SHA-256 校验文件。卸载会删除加密私有数据。旧 Qt 版使用不同包名和签名，需要单独安装原生版；通用 `releases/latest` 继续保留给 Qt `v1.8.1`。
 
 Android 首次从当前浏览器或文件管理器安装时可能要求允许安装应用；由系统展示并由用户决定。Debug APK 供开发与测试，名称带“调试”。发布来源、旧版入口与历史报告的时间范围见 [GitHub 发布说明](docs/github-release.md)。
 

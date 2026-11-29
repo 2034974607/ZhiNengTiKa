@@ -28,7 +28,7 @@ Debug 与 Release Lint 均为 **0 错误、14 警告、3 提示**。警告包含
 
 三个 APK 均通过静态签名、包名/版本、SDK、ZIP CRC/对齐核验；Release 不可调试，Release 与 Debug 签名独立，测试包使用 Debug 证书，64 位原生库满足 16 KiB 对齐。Release：**2,824,971 字节**，SHA-256 `bea64a4ec3a9bf57dfa32f1b1ad7c667ec986d852b3c0e4384136796dc324549`。Debug：22,159,085 字节，SHA-256 `fe048159cf4261fcbf9f5534b06a14cbc6146dae20c93a90e2876c02ac435c59`。AndroidTest：996,170 字节，SHA-256 `e61184136fc71d7c55d3800b6119eaf2937719c9951317db10ef71a8c7549e6b`。Release 证书 SHA-256 `9138c44081d7ebab74f4d16df26e92d1cde9ffadb6dcc28364210c9d8d1f0b88`。完整报告与公开证书见 `artifacts/evidence/1.0.5/`。
 
-88 项 JVM 回归全部通过，0 失败、0 错误、0 跳过；instrumentation 的 3 个新增场景仅编译，没有安装或执行。没有做新功能真机测试、SAF 成功读写、Keystore 跨设备恢复、旋转/进程终止测试，也未调用真实学生 API。GitHub 未发布。
+88 项 JVM 回归全部通过，0 失败、0 错误、0 跳过；instrumentation 的 3 个新增场景仅编译，没有安装或执行。本版已发布于 [GitHub 原生版 1.0.5](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.5)。没有做新功能真机测试、SAF 成功读写、Keystore 跨设备恢复、旋转/进程终止测试，也未调用真实学生 API。
 
 
 ## 1.0.4 更新检查与备份回归（历史）

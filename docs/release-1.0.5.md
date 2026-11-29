@@ -9,4 +9,4 @@
 
 最低 Android 8.0（API 26）。Release 包名 `app.zhinengtika.nativeapp`，版本 1.0.5 / 10005，沿用原生版签名，可直接覆盖升级 1.0.0–1.0.4，请勿先卸载。
 
-本轮为本地交付，未自动发布 GitHub。实际构建、测试与静态核验结果见 [测试报告](../TESTING.md)；完整对应源码与证据随 APK 交付。AndroidTest 的编译和真机执行须分别记录，未执行设备测试的场景不记为通过。
+本版已发布至 [GitHub 原生版 1.0.5](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.5)，提供 Release APK、Debug/AndroidTest APK、源码与证据归档及校验和。实际构建、测试与静态核验结果见 [测试报告](../TESTING.md)。AndroidTest 的编译和真机执行须分别记录，未执行设备测试的场景不记为通过。

@@ -1,4 +1,17 @@
-# 原生版 1.0.4 GitHub 发布说明
+# GitHub 原生版本发布说明
+
+## 原生 Android 1.0.5
+
+原生版 1.0.5 已发布到 [GitHub Release](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.5)，源码标签 `native-v1.0.5` 对应提交 `e29114ce9cdb5ce4c05924c8f16d6af522118b4a`。发布附件包括 Release APK、Debug 与 AndroidTest APK、完整源码和构建/测试/核验证据归档，以及针对可下载附件生成的 `SHA256SUMS.txt`。
+
+- Release APK：2,824,971 字节；SHA-256 `bea64a4ec3a9bf57dfa32f1b1ad7c667ec986d852b3c0e4384136796dc324549`。
+- 88 项 JVM 测试通过，0 失败、0 错误、0 跳过；Debug / Release Lint 均 0 错误、14 警告、3 提示。
+- 新增 3 个 AndroidTest 场景仅编译，没有安装或真机执行；没有调用真实学生 API。
+- 原生 `native-v1.0.5` 使用独立版本标签，不改变 Qt 版 `v1.8.1` 的通用 Latest 入口。
+
+收藏、继续阅读、单题标记和 v1/v2 加密备份迁移说明见[1.0.5 发布说明](release-1.0.5.md)。签名私钥、账号信息和真实题库未进入附件。
+
+## 原生 Android 1.0.4（历史）
 
 1.0.4 将原生稳定版更新检查、离线资料库加密备份与恢复发布到现有的 [2034974607/ZhiNengTiKa](https://github.com/2034974607/ZhiNengTiKa) 仓库。默认分支继续使用 `master`，衔接远端 1.0.3 发布历史，保留 Qt 与原生工程提交、标签及历史发布。
 
