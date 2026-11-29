@@ -2,9 +2,11 @@
 
 ## 状态与证据范围
 
+当前版本为 1.0.4：新增原生稳定版更新检查，以及离线题卡、目录与主题的口令加密备份和全量替换恢复，保留 1.0.3 设置分组、头像与 GitHub 入口、1.0.1 整库 ZIP 与 10,000 张 / 512 MiB 离线库。76 项 JVM 回归全部通过；Debug / Release / AndroidTest 构建和静态核验通过，Debug / Release Lint 均为 0 错误、4 警告、3 提示。本轮未执行设备测试；操作与事务边界见[说明](backup-and-updates.md)，测试范围见[测试报告](../TESTING.md)。
+
 本文对照 fork 修复版 1.8.1（`ed34415`，Qt Widgets + Android QtWebView/QML 壳）、upstream `dev` 快照（`4d192e4`，Qt Widgets + QML 双前端）和本仓库的原生重写版。旧版事实来自[第一阶段业务审计](audit/features.md)，固定提交记录见[仓库基线](audit/repository-baseline.json)。
 
-当前版本为 1.0.4；本轮更新检查与加密备份的构建、JVM 回归及未执行的设备范围见[测试报告](../TESTING.md)和[操作说明](backup-and-updates.md)。以下设备数据属于 1.0.0 历史，不能代替新功能验收。
+1.0.1 的 60 项 JVM 测试及 519 张库验证是历史回归；下方 32 项测试、两项 Compose 测试、设备与性能描述均属于 1.0.0 历史，不能代替 1.0.4 新功能验收。
 
 1.0.0 的功能已接入源码，并实际生成最终 Debug、独立签名且经 R8/资源收缩的 Release，以及 Debug instrumentation 测试 APK；三个最终 APK 均通过签名、包名/版本、最低 API 26 / 目标 API 35、ZIP 完整性和对齐检查。最后一轮草稿、权限、主题、备份声明与相册重选提示已编入这些产物。
 

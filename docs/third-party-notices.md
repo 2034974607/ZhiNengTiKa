@@ -127,5 +127,4 @@ JUnit 只用于测试；Release 的实际解析清单与 Debug/测试的锁文�
 
 仓库入口使用 Primer Octicons 的 [GitHub mark](https://github.com/primer/octicons/blob/main/icons/mark-github-16.svg)，转换为 Android VectorDrawable；其 MIT 原始版权和许可全文附于应用内 `assets/legal/Contributor-assets.txt`，可从“设置 → 开源说明”查看。
 
-完整对应源码与 APK 一同交付；未向公网发布，也未提供任何外部业务服务。APK 自身没有 GitHub 上传、
-遥测或广告 SDK。源码中的业务兼容密钥不构成安全边界，不在本文件披露。
+完整对应源码与 APK 一同交付，并在原仓库的 [原生版 GitHub Release](https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.4) 公开分发；本项目未提供任何外部业务服务。APK 自身没有 GitHub 上传、遥测或广告 SDK。源码中的业务兼容密钥不构成安全边界，不在本文件披露。发布记录与报告的时间范围见[发布说明](github-release.md)。

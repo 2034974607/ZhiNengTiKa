@@ -157,7 +157,9 @@ python3 tools/build-android.py --release -- \
 python3 tools/verify-apks.py
 ```
 
-本轮完整源码快照包含尚未提交的新增文件；不要只用 `git archive HEAD` 生成对应源码。旧的 `package-delivery.py` / `package-offline-fix.py` 固定了历史版本、测试数量或设备证据要求，不能直接作为 1.0.4 打包入口。当前 APK、源码快照和构建/核验证据另存到新目录，不覆盖已有下载；不附带私钥、密码、SDK 或依赖缓存。具体结果见[测试报告](TESTING.md)。
+首次本地交付的源码快照包含当时尚未提交的新增文件。GitHub 发布前已将完整快照提交为 `6840790`，并衔接远端 1.0.3 发布历史；最终源码以 `native-v1.0.4` 标签及其源码 ZIP 为准。发布清单对照首次交付中的逐文件 SHA-256，要求 `app/`、`protocol/`、`gradle/`、根 Gradle 配置、wrapper 和构建入口与已验证 APK 的构建输入相同。发布阶段仅更新公开文档和历史交付脚本的来源地址，APK 沿用已核验的原文件；本轮无需因这些改动再次构建。
+
+旧的 `package-delivery.py` / `package-offline-fix.py` 固定了历史版本、测试数量或设备证据要求，不能直接作为 1.0.4 打包入口。公开附件分别提供最终提交源码、构建/测试/核验证据和发布来源清单，不附带私钥、密码、SDK 或依赖缓存。首次本地源码快照中的未发布标记只描述当时状态；当前发布信息见[GitHub 发布说明](docs/github-release.md)，实际验证范围见[测试报告](TESTING.md)。
 
 ## 生成交付目录（1.0.0 历史流程）
 
