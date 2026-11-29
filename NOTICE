@@ -49,8 +49,10 @@ assets/legal/ 目录。
 --------
 
 发布仓库：https://github.com/2034974607/ZhiNengTiKa
-对应版本完整源码：https://github.com/2034974607/ZhiNengTiKa/tree/native-v1.0.4
-源码 ZIP、构建脚本、许可证与验证报告同安装包一并提供于：
+本地功能版 1.0.5 的完整对应源码、构建脚本、许可证和验证报告随 APK
+一并交付在 source-and-evidence.zip；当前工作区快照可能尚未提交。
+已公开历史版本 1.0.4 源码与附件：
+https://github.com/2034974607/ZhiNengTiKa/tree/native-v1.0.4
 https://github.com/2034974607/ZhiNengTiKa/releases/tag/native-v1.0.4
 发布维护者：2034974607（https://github.com/2034974607）
 请勿通过公开渠道提交密码、token、学生资料或签名私钥。

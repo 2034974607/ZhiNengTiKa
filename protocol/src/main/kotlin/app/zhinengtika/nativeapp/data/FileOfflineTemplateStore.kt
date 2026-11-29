@@ -37,6 +37,7 @@ class FileOfflineTemplateStore(
     private val indexFile = File(root, "index.enc")
     private val lock = LOCKS.getOrPut(root.path) { Any() }
     private val json = Json { ignoreUnknownKeys = true }
+    private val bodyJson = Json { ignoreUnknownKeys = true; encodeDefaults = false }
     private var recovered = false
     private var legacyCleared = legacySource == null
 
@@ -53,6 +54,67 @@ class FileOfflineTemplateStore(
     }
 
     fun directory(): List<DirectoryEntry> = access("读取离线目录") { ready().directory.toList() }
+
+    fun studyState(id: String): OfflineStudyState? = access("读取离线学习状态") {
+        val stored = ready().cards.firstOrNull { it.summary.id == id } ?: return@access null
+        validateOfflineStudyState(stored.study, readCard(stored).card)
+    }
+
+    fun setFavorite(id: String, favorite: Boolean): OfflineStudyState =
+        updateStudy(id) { _, _, state -> state.copy(favorite = favorite) }
+
+    fun setQuestionMark(
+        id: String,
+        questionId: String,
+        mark: OfflineQuestionMark,
+        marked: Boolean,
+    ): OfflineStudyState = updateStudy(id) { _, card, state ->
+        val leafIds = offlineLeafQuestionLabels(card)
+        storageCheck(questionId in leafIds) { "单题标记必须指向当前题卡的叶题" }
+        val marks = state.marks.mapValuesTo(linkedMapOf()) { (_, value) -> value.toMutableSet() }
+        val values = marks.getOrPut(questionId) { linkedSetOf() }
+        if (marked) values.add(mark) else values.remove(mark)
+        if (values.isEmpty()) marks.remove(questionId)
+        state.copy(marks = marks.mapValues { it.value.toSet() })
+    }
+
+    fun recordReading(id: String, questionId: String, tab: Int, readAtMillis: Long): OfflineStudyState {
+        if (tab !in 0..3) throw OfflineStorageException("阅读页签无效")
+        if (readAtMillis < 0L) throw OfflineStorageException("阅读时间无效")
+        return updateStudy(id) { _, card, state ->
+            val label = offlineLeafQuestionLabels(card)[questionId]
+                ?: throw OfflineStorageException("阅读位置必须指向当前题卡的叶题")
+            if (state.position != null && state.position.readAtMillis > readAtMillis) state
+            else state.copy(position = OfflineReadingPosition(questionId, label, tab, readAtMillis))
+        }
+    }
+
+    private fun updateStudy(
+        id: String,
+        update: (StoredOfflineCard, TemplateCard, OfflineStudyState) -> OfflineStudyState,
+    ): OfflineStudyState = access("更新离线学习状态") {
+        val before = ready()
+        val stored = before.cards.firstOrNull { it.summary.id == id }
+            ?: throw OfflineStorageException("离线题卡不存在")
+        val card = readCard(stored).card
+        val nextStudy = validateOfflineStudyState(update(stored, card, stored.study), card)
+        if (nextStudy != stored.study) {
+            val nextCards = before.cards.map { item ->
+                if (item.summary.id == id) item.withStudy(nextStudy, card) else item
+            }
+            commit(before.copy(cards = nextCards))
+        }
+        nextStudy
+    }
+
+    private fun StoredOfflineCard.withStudy(study: OfflineStudyState, card: TemplateCard): StoredOfflineCard {
+        val canonical = validateOfflineStudyState(study, card)
+        return copy(study = canonical, summary = summary.copy(
+            favorite = canonical.favorite,
+            readingPosition = canonical.position,
+            markedQuestionCount = canonical.marks.size,
+        ))
+    }
 
     fun saveCard(entry: OfflineTemplateEntry) = saveCards(sequenceOf(entry))
 
@@ -77,7 +139,11 @@ class FileOfflineTemplateStore(
         checkCancelled: () -> Unit = {},
     ): Unit = access("恢复离线资料库") {
             ensureDirectories()
-            val transaction = Transaction(OfflineLibraryIndex(legacyMigrationComplete = true), updateDirectoryFromCards = false)
+            val transaction = Transaction(
+                OfflineLibraryIndex(legacyMigrationComplete = true),
+                updateDirectoryFromCards = false,
+                acceptIncomingStudy = true,
+            )
             var published = false
             try {
                 directory.forEach(transaction::saveDirectory)
@@ -210,7 +276,11 @@ class FileOfflineTemplateStore(
         }
     }
 
-    private inner class Transaction(before: OfflineLibraryIndex, private val updateDirectoryFromCards: Boolean = true) {
+    private inner class Transaction(
+        before: OfflineLibraryIndex,
+        private val updateDirectoryFromCards: Boolean = true,
+        private val acceptIncomingStudy: Boolean = false,
+    ) {
         private val cards = before.cards.associateByTo(linkedMapOf()) { it.summary.code }
         private val directory = before.directory.associateByTo(linkedMapOf()) { it.code }
         val createdFiles = mutableListOf<File>()
@@ -230,7 +300,14 @@ class FileOfflineTemplateStore(
                 explicitSubject = incoming.subject,
                 knownSubject = previous?.summary?.subject ?: directory[code]?.subject,
             )
-            val entry = incoming.copy(id = id, subject = subject)
+            val rawStudy = when {
+                acceptIncomingStudy -> incoming.study
+                previous != null -> previous.study
+                else -> OfflineStudyState()
+            }
+            val study = if (acceptIncomingStudy) validateOfflineStudyState(rawStudy, incoming.card)
+                else canonicalOfflineStudyState(rawStudy, incoming.card)
+            val entry = incoming.copy(id = id, subject = subject, study = OfflineStudyState())
             validateMetadata(entry.card.title, entry.sourceLabel, entry.warnings)
             val cardBytes = json.encodeToString(TemplateCard.serializer(), entry.card).toByteArray(Charsets.UTF_8).size
             storageCheck(cardBytes <= limits.maxCardBytes) { "单张题卡不能超过 8 MiB" }
@@ -239,15 +316,20 @@ class FileOfflineTemplateStore(
             }
             val nextTotal = totalBytes - (previous?.cardBytes ?: 0L) + cardBytes
             storageCheck(nextTotal <= limits.maxTotalBytes) { "离线资料库总容量已达上限" }
-            val plain = json.encodeToString(OfflineTemplateEntry.serializer(), entry)
+            val plain = bodyJson.encodeToString(OfflineTemplateEntry.serializer(), entry)
             val file = File(cardDirectory, "card-${UUID.randomUUID().toString().replace("-", "")}.enc")
             // Track the candidate before writing so a writer that fails after creating it is cleaned up.
             createdFiles += file
             atomicWrite(file, encryptedBytes(plain, MAX_ENCRYPTED_CARD_BYTES))
             cards[code] = StoredOfflineCard(
-                summary = OfflineCardSummary(id, code, entry.card.title, subject, entry.sourceLabel,
-                    entry.isDemo, entry.importedAtMillis, entry.warnings.toList()),
+                summary = OfflineCardSummary(
+                    id, code, entry.card.title, subject, entry.sourceLabel,
+                    entry.isDemo, entry.importedAtMillis, entry.warnings.toList(),
+                    favorite = study.favorite, readingPosition = study.position,
+                    markedQuestionCount = study.marks.size,
+                ),
                 fileName = file.name, cardBytes = cardBytes.toLong(), plainSha256 = sha256(plain),
+                study = study,
             )
             totalBytes = nextTotal
             if (updateDirectoryFromCards) {
@@ -301,7 +383,11 @@ class FileOfflineTemplateStore(
         storageCheck(entry.id == stored.summary.id && entry.card.code == stored.summary.code) {
             "离线题卡文件与目录不匹配：${stored.summary.code}"
         }
-        return entry.copy(subject = stored.summary.subject)
+        val study = validateOfflineStudyState(stored.study, entry.card)
+        storageCheck(stored.summary.favorite == study.favorite &&
+            stored.summary.readingPosition == study.position &&
+            stored.summary.markedQuestionCount == study.marks.size) { "离线题卡学习状态摘要不匹配" }
+        return entry.copy(subject = stored.summary.subject, study = study)
     }
 
     private fun readIndex(): OfflineLibraryIndex {
@@ -330,6 +416,9 @@ class FileOfflineTemplateStore(
             validateCode(row.code)
             validateId(row.id)
             validateMetadata(row.title, row.sourceLabel, row.warnings)
+            val study = validateOfflineStudyMetadata(stored.study)
+            storageCheck(row.favorite == study.favorite && row.readingPosition == study.position &&
+                row.markedQuestionCount == study.marks.size) { "离线题卡学习状态摘要不匹配" }
             storageCheck(CARD_NAME.matches(stored.fileName) && SHA256.matches(stored.plainSha256)) {
                 "离线资料库索引中的文件引用无效"
             }
@@ -456,6 +545,7 @@ private data class StoredOfflineCard(
     val fileName: String,
     val cardBytes: Long,
     val plainSha256: String,
+    val study: OfflineStudyState = OfflineStudyState(),
 )
 
 /** A synced candidate plus same-directory atomic rename; failure never truncates the old target. */

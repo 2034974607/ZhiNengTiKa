@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -47,6 +48,10 @@ import androidx.compose.material.icons.outlined.ChevronLeft
 import androidx.compose.material.icons.outlined.ChevronRight
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
+import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -73,6 +78,7 @@ import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -81,6 +87,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.testTag
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.viewinterop.AndroidView
@@ -88,6 +95,8 @@ import app.zhinengtika.nativeapp.data.ApiException
 import app.zhinengtika.nativeapp.data.AnswerLetters
 import app.zhinengtika.nativeapp.data.AnswerSubmission
 import app.zhinengtika.nativeapp.data.DraftStore
+import app.zhinengtika.nativeapp.data.OfflineStudyState
+import app.zhinengtika.nativeapp.data.OfflineQuestionMark
 import app.zhinengtika.nativeapp.data.QuestionItem
 import app.zhinengtika.nativeapp.data.StoredAnswerDraft
 import app.zhinengtika.nativeapp.data.StudentAccount
@@ -105,6 +114,9 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.FlowPreview
 import kotlinx.coroutines.flow.debounce
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.filterNotNull
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -136,6 +148,13 @@ fun QuestionDetailScreen(
     readOnly: Boolean = false,
     offlineSourceLabel: String? = null,
     draftStore: DraftStore? = null,
+    offlineStudy: OfflineStudyState? = null,
+    offlineStudyLoading: Boolean = false,
+    offlineStudySaving: Boolean = false,
+    onSetFavorite: ((Boolean) -> Unit)? = null,
+    onSetQuestionMark: ((String, OfflineQuestionMark, Boolean) -> Unit)? = null,
+    onReadingPosition: ((String, Int) -> Unit)? = null,
+    onFlushStudy: (suspend () -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -173,6 +192,47 @@ fun QuestionDetailScreen(
     var writerGeneration by remember(stateKey) { mutableIntStateOf(0) }
     var leaving by remember(stateKey) { mutableStateOf(false) }
     var showLeaveConfirm by remember(stateKey) { mutableStateOf(false) }
+    val allListState = remember(stateKey) { LazyListState() }
+    var readingInitialized by remember(stateKey) { mutableStateOf(false) }
+    var readingSwitching by remember(stateKey) { mutableStateOf(false) }
+    var pendingAllQuestion by remember(stateKey) { mutableStateOf<String?>(null) }
+    var showMarkedQuestions by remember(stateKey) { mutableStateOf(false) }
+    var markedOnly by remember(stateKey) { mutableStateOf(false) }
+    val readingCallback by rememberUpdatedState(onReadingPosition)
+    val readingReady = onReadingPosition == null || (readingInitialized && !readingSwitching)
+
+    LaunchedEffect(stateKey, offlineStudyLoading, offlineStudy != null) {
+        if (readingInitialized || card == null || displayQuestions.isEmpty()) return@LaunchedEffect
+        if (onReadingPosition != null && (offlineStudyLoading || offlineStudy == null)) return@LaunchedEffect
+        val position = offlineStudy?.position
+        val savedIndex = displayQuestions.indexOfFirst { it.item.id == position?.questionId }
+        if (savedIndex >= 0 && position != null) {
+            questionIndex = savedIndex
+            selectedTab = position.tab.coerceIn(0, 3)
+            if (selectedTab == 0) {
+                readingSwitching = true
+                pendingAllQuestion = position.questionId
+            }
+        }
+        readingInitialized = true
+    }
+
+    LaunchedEffect(stateKey, readingInitialized) {
+        if (!readingInitialized || readingCallback == null) return@LaunchedEffect
+        snapshotFlow {
+            if (readingSwitching) null
+            else if (selectedTab == 0) {
+                if (allListState.isScrollInProgress) null
+                else allListState.layoutInfo.visibleItemsInfo.firstOrNull {
+                    (it.key as? String)?.startsWith("question:") == true
+                }?.let { (it.key as String).removePrefix("question:") to 0 }
+            } else {
+                displayQuestions.getOrNull(questionIndex)?.item?.id?.let { it to selectedTab }
+            }
+        }.filterNotNull().distinctUntilChanged().collect { (questionId, tab) ->
+            readingCallback?.invoke(questionId, tab)
+        }
+    }
 
     // Load persisted drafts for online cards only; offline cards never touch drafts.
     LaunchedEffect(stateKey, draftsLoaded) {
@@ -253,6 +313,16 @@ fun QuestionDetailScreen(
         }
     }
 
+    fun recordCurrentReading() {
+        if (!readingInitialized || readingSwitching || readingCallback == null) return
+        val currentId = if (selectedTab == 0) {
+            allListState.layoutInfo.visibleItemsInfo.firstOrNull {
+                (it.key as? String)?.startsWith("question:") == true
+            }?.let { (it.key as String).removePrefix("question:") }
+        } else displayQuestions.getOrNull(questionIndex)?.item?.id
+        currentId?.let { readingCallback?.invoke(it, selectedTab) }
+    }
+
     fun requestLeave() {
         if (leaving) return
         if (photosProcessing) {
@@ -261,6 +331,15 @@ fun QuestionDetailScreen(
         }
         if (showLeaveConfirm) {
             showLeaveConfirm = false
+            return
+        }
+        recordCurrentReading()
+        if (isReadOnly && onFlushStudy != null) {
+            leaving = true
+            scope.launch {
+                try { onFlushStudy(); onBack() }
+                finally { leaving = false }
+            }
             return
         }
         if (isReadOnly || !persistenceEnabled) {
@@ -279,6 +358,7 @@ fun QuestionDetailScreen(
     val lifecycleOwner = LocalLifecycleOwner.current
     DisposableEffect(lifecycleOwner, stateKey) {
         val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) recordCurrentReading()
             if (event == Lifecycle.Event.ON_STOP && !isReadOnly && persistenceEnabled) {
                 scope.launch {
                     val result = flushDrafts()
@@ -515,6 +595,23 @@ fun QuestionDetailScreen(
                     }
                 },
                 actions = {
+                    if (onSetFavorite != null) {
+                        IconButton(
+                            onClick = { onSetFavorite(offlineStudy?.favorite != true) },
+                            enabled = offlineStudy != null && !offlineStudyLoading && !offlineStudySaving && !leaving,
+                        ) {
+                            Icon(
+                                if (offlineStudy?.favorite == true) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                contentDescription = if (offlineStudy?.favorite == true) "取消收藏题卡" else "收藏题卡",
+                                tint = if (offlineStudy?.favorite == true) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
+                    }
+                    if (onSetQuestionMark != null) {
+                        IconButton(onClick = { showMarkedQuestions = true }, enabled = offlineStudy != null && !offlineStudyLoading && readingReady && !leaving) {
+                            Icon(Icons.Outlined.Bookmarks, contentDescription = "查看标记题目")
+                        }
+                    }
                     IconButton(
                         onClick = {
                             card?.let {
@@ -548,7 +645,21 @@ fun QuestionDetailScreen(
                     TabRow(selectedTabIndex = selectedTab) {
                         val tabs = if (isReadOnly) listOf("全部", "解析", "答案", "原题") else listOf("全部", "解析", "答案", "原题", "作业")
                         tabs.forEachIndexed { index, label ->
-                            Tab(selected = selectedTab == index, onClick = { selectedTab = index }, text = { Text(label) })
+                            Tab(selected = selectedTab == index, enabled = readingReady && !leaving, onClick = {
+                                if (selectedTab == 0 && index != 0) {
+                                    val visibleId = allListState.layoutInfo.visibleItemsInfo.firstOrNull {
+                                        (it.key as? String)?.startsWith("question:") == true
+                                    }?.let { (it.key as String).removePrefix("question:") }
+                                    displayQuestions.indexOfFirst { it.item.id == visibleId }.takeIf { it >= 0 }?.let { questionIndex = it }
+                                }
+                                val previousTab = selectedTab
+                                if (index == 0 && previousTab != 0) readingSwitching = true
+                                selectedTab = index
+                                if (index == 0 && previousTab != 0) {
+                                    markedOnly = false
+                                    pendingAllQuestion = displayQuestions[questionIndex].item.id
+                                }
+                            }, text = { Text(label) })
                         }
                     }
                     if (selectedTab == 0) {
@@ -557,6 +668,15 @@ fun QuestionDetailScreen(
                             showAnswers = showAllAnswers,
                             onShowAnswers = { showAllAnswers = it },
                             allowImages = !isReadOnly,
+                            listState = allListState,
+                            readingEnabled = readingReady && !leaving,
+                            study = offlineStudy,
+                            markedOnly = markedOnly,
+                            onMarkedOnlyChange = { markedOnly = it },
+                            markingEnabled = offlineStudy != null && !offlineStudyLoading && !offlineStudySaving && !leaving,
+                            onSetQuestionMark = onSetQuestionMark,
+                            pendingQuestion = pendingAllQuestion,
+                            onPositioned = { pendingAllQuestion = null; readingSwitching = false },
                         )
                     } else {
                         // Tab 0 is 全部; the remaining tabs map to the legacy 0..3 handlers.
@@ -565,7 +685,7 @@ fun QuestionDetailScreen(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            IconButton(onClick = { if (questionIndex > 0) questionIndex-- }, enabled = questionIndex > 0) {
+                            IconButton(onClick = { if (questionIndex > 0) questionIndex-- }, enabled = questionIndex > 0 && readingReady && !leaving) {
                                 Icon(Icons.Outlined.ChevronLeft, contentDescription = "上一题")
                             }
                             Text(
@@ -573,9 +693,18 @@ fun QuestionDetailScreen(
                                 modifier = Modifier.weight(1f),
                                 style = MaterialTheme.typography.labelLarge,
                             )
-                            IconButton(onClick = { if (questionIndex < displayQuestions.lastIndex) questionIndex++ }, enabled = questionIndex < displayQuestions.lastIndex) {
+                            IconButton(onClick = { if (questionIndex < displayQuestions.lastIndex) questionIndex++ }, enabled = questionIndex < displayQuestions.lastIndex && readingReady && !leaving) {
                                 Icon(Icons.Outlined.ChevronRight, contentDescription = "下一题")
                             }
+                        }
+                        if (onSetQuestionMark != null) {
+                            QuestionMarkChips(
+                                questionId = question.id,
+                                marks = offlineStudy?.marks?.get(question.id).orEmpty(),
+                                enabled = offlineStudy != null && !offlineStudyLoading && !offlineStudySaving && !leaving,
+                                onSetMark = onSetQuestionMark,
+                                modifier = Modifier.padding(horizontal = 16.dp),
+                            )
                         }
                         HorizontalDivider()
                         when (adjusted) {
@@ -622,6 +751,38 @@ fun QuestionDetailScreen(
                 }
             }
         }
+    }
+
+    if (showMarkedQuestions) {
+        val markedQuestions = displayQuestions.filter { !offlineStudy?.marks?.get(it.item.id).isNullOrEmpty() }
+        AlertDialog(
+            onDismissRequest = { showMarkedQuestions = false },
+            title = { Text("标记题目（${markedQuestions.size}）") },
+            text = {
+                if (markedQuestions.isEmpty()) {
+                    Text("还没有标记题目。可在题目下方选择重点、有疑问或待复习。")
+                } else {
+                    LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                        items(markedQuestions, key = { it.item.id }) { display ->
+                            TextButton(enabled = readingReady && !leaving, onClick = {
+                                questionIndex = displayQuestions.indexOf(display)
+                                selectedTab = 3
+                                showMarkedQuestions = false
+                            }, modifier = Modifier.fillMaxWidth()) {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Text("题目 ${display.label}")
+                                    Text(
+                                        offlineStudy?.marks?.get(display.item.id).orEmpty().sortedBy { it.ordinal }.joinToString(" · ", transform = ::markLabel),
+                                        style = MaterialTheme.typography.bodySmall,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = { TextButton(onClick = { showMarkedQuestions = false }) { Text("关闭") } },
+        )
     }
 
     if (showUnansweredWarning) {
@@ -784,22 +945,50 @@ private fun AllTab(
     showAnswers: Boolean,
     onShowAnswers: (Boolean) -> Unit,
     allowImages: Boolean,
+    listState: LazyListState,
+    readingEnabled: Boolean,
+    study: OfflineStudyState?,
+    markedOnly: Boolean,
+    onMarkedOnlyChange: (Boolean) -> Unit,
+    markingEnabled: Boolean,
+    onSetQuestionMark: ((String, OfflineQuestionMark, Boolean) -> Unit)?,
+    pendingQuestion: String?,
+    onPositioned: () -> Unit,
 ) {
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp)) {
-        item {
+    val visible = if (markedOnly) questions.filter { !study?.marks?.get(it.item.id).isNullOrEmpty() } else questions
+    LaunchedEffect(pendingQuestion, visible) {
+        val target = pendingQuestion ?: return@LaunchedEffect
+        val index = visible.indexOfFirst { it.item.id == target }
+        if (index >= 0) {
+            listState.scrollToItem(index + 1)
+            snapshotFlow { listState.layoutInfo.visibleItemsInfo.any { it.key == "question:$target" } }.first { it }
+        }
+        onPositioned()
+    }
+    LazyColumn(Modifier.fillMaxSize().testTag("offline-questions"), state = listState,
+        userScrollEnabled = readingEnabled, contentPadding = PaddingValues(16.dp)) {
+        item(key = "all-controls") {
             Text("共 ${questions.size} 道小题（含父子层级）", style = MaterialTheme.typography.titleMedium)
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text("显示答案与解析", modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
                 androidx.compose.material3.Switch(checked = showAnswers, onCheckedChange = onShowAnswers)
             }
+            if (onSetQuestionMark != null) {
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    FilterChip(selected = !markedOnly, onClick = { onMarkedOnlyChange(false) }, label = { Text("全部题目") })
+                    FilterChip(selected = markedOnly, onClick = { onMarkedOnlyChange(true) }, label = { Text("仅看标记（${study?.marks?.size ?: 0}）") })
+                }
+                if (markedOnly && visible.isEmpty()) Text("暂无标记题目", style = MaterialTheme.typography.bodyMedium)
+            }
             Spacer(Modifier.height(8.dp))
         }
-        items(questions, key = { it.item.id }) { display ->
-            Card(
-                modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-            ) {
+        items(visible, key = { "question:${it.item.id}" }) { display ->
+            Card(modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
                 Column(Modifier.padding(14.dp)) {
                     Text("题目 ${display.label}", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.primary)
+                    if (onSetQuestionMark != null) {
+                        QuestionMarkChips(display.item.id, study?.marks?.get(display.item.id).orEmpty(), markingEnabled, onSetQuestionMark)
+                    }
                     display.parentHtml?.takeIf(String::isNotBlank)?.let {
                         RichHtmlText(it, allowImages = allowImages)
                         Spacer(Modifier.height(6.dp))
@@ -816,6 +1005,32 @@ private fun AllTab(
                     }
                 }
             }
+        }
+    }
+}
+
+private fun markLabel(mark: OfflineQuestionMark): String = when (mark) {
+    OfflineQuestionMark.IMPORTANT -> "重点"
+    OfflineQuestionMark.QUESTION -> "有疑问"
+    OfflineQuestionMark.REVIEW -> "待复习"
+}
+
+@Composable
+private fun QuestionMarkChips(
+    questionId: String,
+    marks: Set<OfflineQuestionMark>,
+    enabled: Boolean,
+    onSetMark: (String, OfflineQuestionMark, Boolean) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+        OfflineQuestionMark.entries.forEach { mark ->
+            FilterChip(
+                selected = mark in marks,
+                onClick = { onSetMark(questionId, mark, mark !in marks) },
+                enabled = enabled,
+                label = { Text(markLabel(mark)) },
+            )
         }
     }
 }

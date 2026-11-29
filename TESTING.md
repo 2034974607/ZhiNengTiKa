@@ -1,6 +1,37 @@
 # 测试与验收
 
-## 1.0.4 更新检查与加密备份
+## 1.0.5 收藏、继续阅读与单题标记
+
+2026-11-29 使用既有 ARM64/proot 构建入口执行协议回归：**88 项通过，0 失败、0 错误、0 跳过**。较 1.0.4 的 76 项新增 12 项，全部使用人工合成题卡与合成密钥。
+
+| 新增范围 | 数量 | 实际断言 |
+|---|---:|---|
+| FileOfflineTemplateStoreTest 新增方法 | 9 | 学习记录只进加密索引并跨重启保留、题卡密文逐字节不变；同编号导入保留收藏、裁剪已删除叶题并清空失效进度，首次普通导入忽略外部状态；状态索引提交失败回滚且不重写正文；三线程并发收藏/标记互不覆盖；嵌套叶题标签、父题拒绝、页签/时间边界；删除题卡与清空库删除记录；旧索引缺 study 字段时默认空且不改写索引；replaceAll 在替换前拒绝非法引用；显式替换发布学习状态且旧格式数据不清空为默认 |
+| OfflineBackupArchiveTest 新增方法 | 3 | v2 归档完整往返收藏/进度/多标记；独立实现的 v1 线格式（不含 study 键）可读为空状态，头/清单版本不一致拒绝；认证 v2 中缺失 study 键或引用不存在叶题被拒绝 |
+| OfflineStudyScreenTest（instrumentation，仅编译） | 3 | “全部”滚到第 10 题后切“解析”保留题号并记录进度、切回“全部”仍定位该题；恢复“原题”第 20 题、取消收藏、经标记清单跳到题库第 4 题并新增标记；恢复“全部”第 24 题时不把第 1 题写回进度 |
+
+复现：
+
+```sh
+python3 tools/build-android.py --release -- \
+  :protocol:test :app:assembleDebug :app:assembleRelease \
+  :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease \
+  -Pandroid.r8.maxWorkers=1
+python3 tools/verify-apks.py --output artifacts/evidence/1.0.5/apk-verification.json
+```
+
+构建证据、Lint 汇总、APK 摘要与静态核验结果以本节和 `artifacts/evidence/1.0.5/` 为准；未执行的项目不记为通过。
+
+最终 Release、AndroidTest 及两种 Lint 的成功构建日志为 `artifacts/logs/20261129T095430.290900Z.log`，历时 7 分钟，114 项任务中 29 项执行、85 项沿用已有结果；Release R8 使用 `-Pandroid.r8.maxWorkers=1`。之后 `artifacts/logs/20261129T100258.809064Z.log` 又以退出码 0 确认 Debug APK 可用，协议测试与 Debug 构建均为 `UP-TO-DATE`。协议测试 88 项实际执行通过的记录在 `artifacts/logs/20261129T091405.517245Z.log` 的 `:protocol:test` 任务段和 JUnit XML；该次 Gradle 总任务随后在 R8 失败，故只作为测试辅助日志，不冒充完整成功构建。两次 R8 中断日志分别保留为 `20261129T085913.549657Z.log`、`20261129T091405.517245Z.log`。构建完成后没有修改 app/protocol/Gradle 构建输入。
+
+Debug 与 Release Lint 均为 **0 错误、14 警告、3 提示**。警告包含三个 Navigation 旧版自定义检查注册器导致的规则跳过、依赖版本提示及冗余 v26 资源目录；保留此静态分析覆盖限制，不声称所有规则完整执行。
+
+三个 APK 均通过静态签名、包名/版本、SDK、ZIP CRC/对齐核验；Release 不可调试，Release 与 Debug 签名独立，测试包使用 Debug 证书，64 位原生库满足 16 KiB 对齐。Release：**2,824,971 字节**，SHA-256 `bea64a4ec3a9bf57dfa32f1b1ad7c667ec986d852b3c0e4384136796dc324549`。Debug：22,159,085 字节，SHA-256 `fe048159cf4261fcbf9f5534b06a14cbc6146dae20c93a90e2876c02ac435c59`。AndroidTest：996,170 字节，SHA-256 `e61184136fc71d7c55d3800b6119eaf2937719c9951317db10ef71a8c7549e6b`。Release 证书 SHA-256 `9138c44081d7ebab74f4d16df26e92d1cde9ffadb6dcc28364210c9d8d1f0b88`。完整报告与公开证书见 `artifacts/evidence/1.0.5/`。
+
+88 项 JVM 回归全部通过，0 失败、0 错误、0 跳过；instrumentation 的 3 个新增场景仅编译，没有安装或执行。没有做新功能真机测试、SAF 成功读写、Keystore 跨设备恢复、旋转/进程终止测试，也未调用真实学生 API。GitHub 未发布。
+
+
+## 1.0.4 更新检查与备份回归（历史）
 
 2026-11-29 使用工程已有的 ARM64/proot 构建入口重新运行协议测试：**76 项通过，0 失败、0 错误、0 跳过**。其中原有 60 项、本轮存储原子替换回归 1 项、新备份归档 4 项、备份恢复 5 项、原生更新检查 6 项。没有跳过网络测试；本机 MockWebServer 使用既有 `-Djdk.net.usePlainSocketImpl=true` 主机选项，未改变应用网络配置。
 

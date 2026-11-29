@@ -1,5 +1,7 @@
 # 构建与签名
 
+当前本地功能版为 1.0.5 / 10005，沿用已有外部 Release 签名。构建和设备验证范围见[测试报告](TESTING.md)；下文 1.0.0–1.0.4 章节为历史记录。
+
 ## 固定基线
 
 | 项目 | 版本 |
@@ -145,6 +147,12 @@ python3 tools/acceptance-device.py \
 | 官方 build-tools 34.0.0 | https://dl.google.com/android/repository/build-tools_r34-linux.zip | 官方 SHA-1 `d6d58e0c6925a9e4d9a541e84cd1f405c2f9d2a9` |
 
 源码不包含预编译依赖、SDK、大型主机工具下载或秘密材料。工具下载/仓库标签可能变化；脚本用固定摘要检测变化并停止。上述摘要只能固定本次取得的内容，不能替代上游可重复构建的证明。
+
+## 1.0.5 本地工作区交付
+
+本次复用原有 Release 身份，最终成功构建使用 `-Pandroid.r8.maxWorkers=1` 限制 R8 并发；构建入口默认也将 Gradle worker 数量限制为 1。这些选项只调整主机编译过程，不改变 APK 的运行内存。此前两次构建在 R8 阶段进程消失，未产生成功尾标，不能作为完整构建通过的证据。
+
+`tools/package-study-release.py` 接受 `--build-log`（可重复）列出的完整成功构建及 `--supporting-log`（可重复）列出的辅助/中断日志、`--verification` 和 `--build-source-sha256`。打包前记录 `app/src/`、`protocol/src/`、Gradle 配置/锁、wrapper、构建入口与 ProGuard 的 SHA-256；打包时逐项比对，核对成功构建尾标、JUnit XML、无错误的两种 Lint，以及 APK 摘要与既有 Release 公钥指纹。辅助日志独立归档，不会计作成功构建。它从当前工作区完整收集被跟踪及未忽略的新源码，清单标记未提交/未发布状态，在 Download/DSH-Go 新建独立时间目录，不覆盖历史交付，不包含签名私钥、密码、SDK 或依赖缓存。本轮具体结果和 APK 摘要见[测试报告](TESTING.md)。
 
 ## 1.0.4 更新与备份构建
 

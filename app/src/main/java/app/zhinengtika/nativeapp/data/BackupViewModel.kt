@@ -28,14 +28,14 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
     private val mutableState = MutableStateFlow(State())
     val state = mutableState.asStateFlow()
 
-    fun create(uri: Uri, passphrase: CharArray) = run(uri, passphrase, restoring = false)
-    fun restore(uri: Uri, passphrase: CharArray) = run(uri, passphrase, restoring = true)
+    fun create(uri: Uri, passphrase: CharArray, before: suspend () -> Unit = {}) = run(uri, passphrase, restoring = false, before)
+    fun restore(uri: Uri, passphrase: CharArray, before: suspend () -> Unit = {}) = run(uri, passphrase, restoring = true, before)
 
     fun consumeMessage() {
         if (!mutableState.value.busy) mutableState.value = State()
     }
 
-    private fun run(uri: Uri, passphrase: CharArray, restoring: Boolean) {
+    private fun run(uri: Uri, passphrase: CharArray, restoring: Boolean, before: suspend () -> Unit) {
         if (mutableState.value.busy) {
             passphrase.fill(0.toChar())
             return
@@ -44,11 +44,12 @@ class BackupViewModel(application: Application) : AndroidViewModel(application) 
         viewModelScope.launch {
             var result = State()
             try {
+                before()
                 result = withContext(Dispatchers.IO) {
                     val operation = currentCoroutineContext()
                     if (restoring) {
                         val mode = service.restore(uri, passphrase) { operation.ensureActive() }
-                        State(message = "离线资料库与主题已恢复；账号和在线数据保持不变", restoredTheme = mode)
+                        State(message = "离线资料库、学习记录与主题已恢复；账号和在线数据保持不变", restoredTheme = mode)
                     } else {
                         val count = service.create(uri, passphrase, BuildConfig.VERSION_NAME) { operation.ensureActive() }
                         State(message = "已创建 $count 张离线题卡的加密备份，请妥善保存文件和口令")

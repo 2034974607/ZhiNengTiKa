@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.unit.dp
+import app.zhinengtika.nativeapp.data.OfflineCardSummary
 import app.zhinengtika.nativeapp.data.StudentAccount
 import app.zhinengtika.nativeapp.data.TemplateHistoryEntry
 
@@ -57,6 +58,9 @@ fun HomeScreen(
     onOpenHistory: (String) -> Unit,
     onScan: () -> Unit,
     onOpenOfflineLibrary: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    resumeCard: OfflineCardSummary?,
+    onResumeCard: (String) -> Unit,
 ) {
     var code by remember { mutableStateOf("") }
     var historyQuery by remember { mutableStateOf("") }
@@ -156,6 +160,23 @@ fun HomeScreen(
                     }
                 }
             }
+            resumeCard?.let { entry ->
+                item(key = "resume-offline") {
+                    Surface(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(8.dp),
+                        tonalElevation = 1.dp,
+                    ) {
+                        Column(Modifier.padding(16.dp)) {
+                            Text("继续上次阅读", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                            Text(entry.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.padding(top = 8.dp))
+                            Text("${entry.subject} · 上次读到题目 ${entry.readingPosition?.label.orEmpty()}", style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            TextButton(onClick = { onResumeCard(entry.id) }) { Text("继续阅读") }
+                        }
+                    }
+                }
+            }
             item {
                 Surface(
                     modifier = Modifier.fillMaxWidth().clickable(onClick = onOpenOfflineLibrary),
@@ -171,8 +192,9 @@ fun HomeScreen(
                         Spacer(Modifier.size(12.dp))
                         Column(Modifier.weight(1f)) {
                             Text("离线资料库", style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.Medium)
-                            Text("无需登录，可导入题卡 / 目录并导出 HTML", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text("无需登录，导入题卡并保存学习记录", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
+                        TextButton(onClick = onOpenFavorites) { Text("我的收藏") }
                     }
                 }
             }

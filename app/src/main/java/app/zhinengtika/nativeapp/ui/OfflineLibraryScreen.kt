@@ -25,6 +25,8 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.ArrowBack
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.outlined.StarBorder
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Card
@@ -46,6 +48,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -74,6 +77,11 @@ import kotlinx.coroutines.withContext
 @Composable
 fun OfflineLibraryScreen(
     store: OfflineTemplateStore,
+    initialFavoritesOnly: Boolean = false,
+    refreshKey: Long = 0L,
+    favoriteSaving: Set<String>,
+    onSetFavorite: (String, Boolean) -> Unit,
+    onFlushStudy: suspend () -> Unit,
     onBack: () -> Unit,
     onOpenCard: (String) -> Unit,
     onMessage: (String) -> Unit,
@@ -84,7 +92,9 @@ fun OfflineLibraryScreen(
     var directory by remember { mutableStateOf<List<DirectoryEntry>>(emptyList()) }
     var query by remember { mutableStateOf("") }
     var subjectFilter by remember { mutableStateOf("全部") }
-    var showDirectory by remember { mutableStateOf(true) }
+    var showDirectory by rememberSaveable { mutableStateOf(!initialFavoritesOnly) }
+    var favoritesOnly by rememberSaveable { mutableStateOf(initialFavoritesOnly) }
+    var leaving by remember { mutableStateOf(false) }
     var expandedSubjects by remember { mutableStateOf(setOf<String>()) }
     var showOptions by remember { mutableStateOf(false) }
     var importSubject by remember { mutableStateOf("自动识别") }
@@ -97,7 +107,15 @@ fun OfflineLibraryScreen(
     var pendingExport by remember { mutableStateOf<OfflineCardSummary?>(null) }
     var pendingDelete by remember { mutableStateOf<PendingDelete?>(null) }
 
-    BackHandler(enabled = importing) { /* Finish the current batch before leaving. */ }
+    fun requestLeave() {
+        if (importing || leaving) return
+        leaving = true
+        scope.launch {
+            try { onFlushStudy(); onBack() }
+            finally { leaving = false }
+        }
+    }
+    BackHandler { requestLeave() }
 
     suspend fun refresh() {
         val loaded = withContext(Dispatchers.IO) { store.summaries() to store.directory() }
@@ -105,7 +123,7 @@ fun OfflineLibraryScreen(
         directory = loaded.second
     }
 
-    LaunchedEffect(store) {
+    LaunchedEffect(store, refreshKey) {
         try {
             refresh()
         } catch (cancelled: CancellationException) {
@@ -115,6 +133,11 @@ fun OfflineLibraryScreen(
         } finally {
             loading = false
         }
+    }
+
+    fun toggleFavorite(entry: OfflineCardSummary) {
+        if (entry.id in favoriteSaving || importing || leaving) return
+        onSetFavorite(entry.id, !entry.favorite)
     }
 
     fun importFiles(uris: List<Uri>, directoriesOnly: Boolean = false, archiveOnly: Boolean = false) {
@@ -242,23 +265,28 @@ fun OfflineLibraryScreen(
     }
 
     val normalizedQuery = query.trim()
-    val visibleCards = remember(cards, normalizedQuery, subjectFilter) {
+    val cardsByCode = remember(cards) { cards.associateBy { it.code } }
+    val resumeCard = remember(cards) {
+        cards.filter { it.readingPosition != null }.maxByOrNull { it.readingPosition!!.readAtMillis }
+    }
+    val visibleCards = remember(cards, normalizedQuery, subjectFilter, favoritesOnly) {
         cards.filter {
-            (subjectFilter == "全部" || it.subject == subjectFilter) &&
+            (!favoritesOnly || it.favorite) &&
+                (subjectFilter == "全部" || it.subject == subjectFilter) &&
                 (normalizedQuery.isEmpty() || it.title.contains(normalizedQuery, true) ||
                     it.code.contains(normalizedQuery, true) || it.subject.contains(normalizedQuery, true))
         }
     }
-    val visibleDirectory = remember(directory, normalizedQuery, subjectFilter) {
+    val visibleDirectory = remember(directory, cardsByCode, normalizedQuery, subjectFilter, favoritesOnly) {
         directory.filter {
-            (subjectFilter == "全部" || it.subject == subjectFilter) &&
+            (!favoritesOnly || cardsByCode[it.code]?.favorite == true) &&
+                (subjectFilter == "全部" || it.subject == subjectFilter) &&
                 (normalizedQuery.isEmpty() || it.title.contains(normalizedQuery, true) ||
                     it.code.contains(normalizedQuery, true) || it.subject.contains(normalizedQuery, true))
         }
     }
     val cardsBySubject = remember(visibleCards) { visibleCards.groupBy { it.subject } }
     val directoryBySubject = remember(visibleDirectory) { visibleDirectory.groupBy { it.subject } }
-    val cardsByCode = remember(cards) { cards.associateBy { it.code } }
     val subjects = remember(cards, directory) {
         listOf("全部") + OfflineSubjects.order(OfflineSubjects.ordered.take(6) + cards.map { it.subject } + directory.map { it.subject })
     }
@@ -268,13 +296,13 @@ fun OfflineLibraryScreen(
         TopAppBar(
             title = { Text("离线资料库") },
             navigationIcon = {
-                IconButton(onClick = onBack, enabled = !importing) {
+                IconButton(onClick = ::requestLeave, enabled = !importing && !leaving) {
                     Icon(Icons.Outlined.ArrowBack, contentDescription = "返回")
                 }
             },
         )
         Column(Modifier.fillMaxWidth().padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text("${cards.size} 张题卡 · ${directory.size} 条目录", style = MaterialTheme.typography.bodyMedium)
+            Text("${cards.size} 张题卡 · ${directory.size} 条目录 · ${cards.count { it.favorite }} 张收藏", style = MaterialTheme.typography.bodyMedium)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 Button(onClick = { importLauncher.launch(arrayOf("*/*")) }, enabled = !importing && !loading,
                     modifier = Modifier.weight(1f)) { Text("导入题卡") }
@@ -297,7 +325,8 @@ fun OfflineLibraryScreen(
                     Text("正在准备导入…", style = MaterialTheme.typography.bodySmall)
                 }
             }
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                FilterChip(selected = favoritesOnly, onClick = { favoritesOnly = !favoritesOnly }, label = { Text("仅看收藏") })
                 FilterChip(selected = showDirectory, onClick = { showDirectory = true }, label = { Text("目录（${visibleDirectory.size}）") })
                 FilterChip(selected = !showDirectory, onClick = { showDirectory = false }, label = { Text("题卡（${visibleCards.size}）") })
             }
@@ -327,14 +356,29 @@ fun OfflineLibraryScreen(
                     Text("默认从文件、目录和题卡编号识别科目；选择科目可覆盖本批分类。", style = MaterialTheme.typography.bodySmall)
                 }
             }
+            resumeCard?.let { recent ->
+                item(key = "resume-card") {
+                    Card(Modifier.fillMaxWidth().clickable(enabled = !importing) { onOpenCard(recent.id) }) {
+                        Column(Modifier.padding(14.dp)) {
+                            Text("继续阅读", style = MaterialTheme.typography.titleSmall, color = MaterialTheme.colorScheme.primary)
+                            Text(recent.title, style = MaterialTheme.typography.bodyLarge)
+                            Text("上次读到题目 ${recent.readingPosition?.label.orEmpty()}", style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+            }
             if (loading) item { Text("正在读取资料库…") }
             if (!loading && groups.isEmpty()) item {
-                Text(if (normalizedQuery.isNotBlank()) "没有匹配的记录。" else "暂无记录。可直接导入整库 ZIP，也可多选题卡或目录文件。")
+                Text(when {
+                    normalizedQuery.isNotBlank() -> "没有匹配的记录。"
+                    favoritesOnly -> "还没有收藏题卡，可在题卡列表或阅读页点击星标。"
+                    else -> "暂无记录。可直接导入整库 ZIP，也可多选题卡或目录文件。"
+                })
             }
             groups.forEach { subject ->
                 val subjectCards = cardsBySubject[subject].orEmpty()
                 val subjectDirectory = directoryBySubject[subject].orEmpty()
-                val expanded = subjectFilter != "全部" || normalizedQuery.isNotEmpty() || subject in expandedSubjects
+                val expanded = favoritesOnly || subjectFilter != "全部" || normalizedQuery.isNotEmpty() || subject in expandedSubjects
                 item(key = "group:$subject") {
                     Card(Modifier.fillMaxWidth().clickable {
                         expandedSubjects = if (subject in expandedSubjects) expandedSubjects - subject else expandedSubjects + subject
@@ -352,9 +396,15 @@ fun OfflineLibraryScreen(
                             Text(entry.title, style = MaterialTheme.typography.bodyLarge,
                                 modifier = Modifier.clickable(enabled = match != null) { match?.let { onOpenCard(it.id) } })
                             Text("${entry.subject} · ${entry.code}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            Row {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (match != null) {
+                                    IconButton(onClick = { toggleFavorite(match) }, enabled = !importing && match.id !in favoriteSaving) {
+                                        Icon(if (match.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                                            contentDescription = if (match.favorite) "取消收藏题卡" else "收藏题卡")
+                                    }
+                                }
                                 TextButton(onClick = { match?.let { onOpenCard(it.id) } }, enabled = match != null && !importing) {
-                                    Text(if (match != null) "阅读题卡" else "尚未导入题卡")
+                                    Text(if (match?.readingPosition != null) "继续阅读" else if (match != null) "阅读题卡" else "尚未导入题卡")
                                 }
                                 TextButton(onClick = {
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as android.content.ClipboardManager
@@ -375,6 +425,8 @@ fun OfflineLibraryScreen(
                                 exportLauncher.launch(safeFileName(entry.code) + ".html")
                             },
                             onDelete = { pendingDelete = PendingDelete.Card(entry.id, entry.title) },
+                            onFavorite = { toggleFavorite(entry) },
+                            favoriteEnabled = entry.id !in favoriteSaving,
                             enabled = !importing,
                         )
                     }
@@ -430,17 +482,36 @@ private sealed class PendingDelete(val id: String, val label: String) {
 }
 
 @Composable
-private fun OfflineCardItem(entry: OfflineCardSummary, onOpen: () -> Unit, onExport: () -> Unit, onDelete: () -> Unit, enabled: Boolean) {
+private fun OfflineCardItem(
+    entry: OfflineCardSummary,
+    onOpen: () -> Unit,
+    onExport: () -> Unit,
+    onDelete: () -> Unit,
+    onFavorite: () -> Unit,
+    favoriteEnabled: Boolean,
+    enabled: Boolean,
+) {
     Surface(Modifier.fillMaxWidth().clickable(enabled = enabled, onClick = onOpen), shape = RoundedCornerShape(8.dp), tonalElevation = 1.dp) {
         Column(Modifier.padding(14.dp)) {
-            Text(entry.title, style = MaterialTheme.typography.bodyLarge)
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(entry.title, style = MaterialTheme.typography.bodyLarge, modifier = Modifier.weight(1f))
+                IconButton(onClick = onFavorite, enabled = enabled && favoriteEnabled) {
+                    Icon(if (entry.favorite) Icons.Filled.Star else Icons.Outlined.StarBorder,
+                        contentDescription = if (entry.favorite) "取消收藏题卡" else "收藏题卡",
+                        tint = if (entry.favorite) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+            entry.readingPosition?.let { position ->
+                Text("读到题目 ${position.label}", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.primary)
+            }
+            if (entry.markedQuestionCount > 0) Text("${entry.markedQuestionCount} 道已标记", style = MaterialTheme.typography.bodySmall)
             Spacer(Modifier.height(4.dp))
             Text("${entry.subject} · ${entry.code}${if (entry.isDemo) " · 演示" else ""}", style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant)
             val specificWarnings = entry.warnings.filterNot { it in TemplateTransfer.importNotices }
             if (specificWarnings.isNotEmpty()) Text(specificWarnings.joinToString("；"), style = MaterialTheme.typography.bodySmall)
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                TextButton(onClick = onOpen, enabled = enabled) { Text("查看") }
+                TextButton(onClick = onOpen, enabled = enabled) { Text(if (entry.readingPosition != null) "继续阅读" else "查看") }
                 TextButton(onClick = onExport, enabled = enabled) { Text("导出 HTML") }
                 TextButton(onClick = onDelete, enabled = enabled) { Text("删除") }
             }

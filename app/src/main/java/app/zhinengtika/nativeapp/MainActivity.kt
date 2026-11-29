@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.lifecycle.ViewModelProvider
 import app.zhinengtika.nativeapp.data.BackupViewModel
+import app.zhinengtika.nativeapp.data.OfflineStudyViewModel
 import app.zhinengtika.nativeapp.ui.AppRoot
 import app.zhinengtika.nativeapp.ui.ZhiNengTiKaTheme
 
@@ -14,9 +15,10 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val backupModel = ViewModelProvider(this)[BackupViewModel::class.java]
+        val studyModel = ViewModelProvider(this)[OfflineStudyViewModel::class.java]
         setContent {
             ZhiNengTiKaTheme {
-                AppRoot(applicationContext, backupModel)
+                AppRoot(applicationContext, backupModel, studyModel)
             }
         }
     }

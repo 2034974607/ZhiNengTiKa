@@ -12,6 +12,8 @@ data class OfflineTemplateEntry(
     val isDemo: Boolean = false,
     val importedAtMillis: Long = 0L,
     val warnings: List<String> = emptyList(),
+    /** Backup overlay only; the immutable encrypted card body never stores study metadata. */
+    val study: OfflineStudyState = OfflineStudyState(),
 )
 
 @Serializable
@@ -34,6 +36,9 @@ data class OfflineCardSummary(
     val isDemo: Boolean = false,
     val importedAtMillis: Long = 0L,
     val warnings: List<String> = emptyList(),
+    val favorite: Boolean = false,
+    val readingPosition: OfflineReadingPosition? = null,
+    val markedQuestionCount: Int = 0,
 )
 
 /** Read both old keys before returning a snapshot; clear only after the new index is committed. */

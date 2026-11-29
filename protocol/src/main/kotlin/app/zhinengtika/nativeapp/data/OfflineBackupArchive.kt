@@ -27,7 +27,8 @@ data class OfflineBackupManifest(
 ) {
     companion object {
         const val FORMAT = "zhinengtika-offline-backup"
-        const val FORMAT_VERSION = 1
+        const val FORMAT_VERSION = 2
+        const val LEGACY_FORMAT_VERSION = 1
     }
 }
 
@@ -49,11 +50,11 @@ object OfflineBackupArchive {
         checkCancelled: () -> Unit = {},
     ) {
         validatePassphrase(passphrase)
-        validateManifest(manifest)
+        validateManifest(manifest, FORMAT_VERSION)
         val random = SecureRandom()
         val salt = ByteArray(SALT_SIZE).also(random::nextBytes)
         val prefix = ByteArray(NONCE_PREFIX_SIZE).also(random::nextBytes)
-        val header = magic + byteArrayOf(FORMAT_VERSION.toByte()) + salt + prefix
+        val header = magic + byteArrayOf(manifest.version.toByte()) + salt + prefix
         val key = deriveKey(passphrase, salt)
         try {
             output.write(header)
@@ -114,7 +115,8 @@ object OfflineBackupArchive {
         validatePassphrase(passphrase)
         val header = ByteArray(HEADER_SIZE).also { DataInputStream(input).readFully(it) }
         require(header.copyOfRange(0, MAGIC_SIZE).contentEquals(magic)) { "不是智能题卡备份文件" }
-        require(header[MAGIC_SIZE].toInt() == FORMAT_VERSION) { "备份文件版本不受支持" }
+        val archiveVersion = header[MAGIC_SIZE].toInt() and 0xff
+        require(archiveVersion in LEGACY_FORMAT_VERSION..FORMAT_VERSION) { "备份文件版本不受支持" }
         val key = deriveKey(passphrase, header.copyOfRange(MAGIC_SIZE + 1, MAGIC_SIZE + 1 + SALT_SIZE))
         try {
             val data = DataInputStream(RecordInput(input, key, header))
@@ -122,6 +124,8 @@ object OfflineBackupArchive {
             require(manifestSize in 1..MAX_MANIFEST_BYTES) { "备份目录信息大小无效" }
             val metadata = json.decodeFromString(OfflineBackupManifest.serializer(),
                 decodeJson(ByteArray(manifestSize).also(data::readFully)))
+            require(metadata.version == archiveVersion) { "备份头与清单版本不一致" }
+            validateManifest(metadata, archiveVersion)
             require(metadata.directory.isEmpty()) { "备份清单格式无效" }
             val directoryCount = data.readInt()
             require(directoryCount in 0..MAX_CARDS) { "备份目录数量超过上限" }
@@ -137,7 +141,7 @@ object OfflineBackupArchive {
                 }
             }
             val manifest = metadata.copy(directory = directory)
-            validateManifest(manifest)
+            validateManifest(manifest, archiveVersion)
             val seenIds = hashSetOf<String>()
             val seenCodes = hashSetOf<String>()
             var totalCardBytes = 0L
@@ -159,7 +163,16 @@ object OfflineBackupArchive {
                     val size = data.readInt()
                     require(size in 1..MAX_ENTRY_FRAME_BYTES) { "备份题卡大小无效" }
                     val bytes = ByteArray(size).also(data::readFully)
-                    val entry = json.decodeFromString(OfflineTemplateEntry.serializer(), decodeJson(bytes))
+                    val entryJson = decodeJson(bytes)
+                    val fields = json.parseToJsonElement(entryJson) as? kotlinx.serialization.json.JsonObject
+                        ?: throw IllegalArgumentException("备份题卡记录格式无效")
+                    if (archiveVersion == LEGACY_FORMAT_VERSION) {
+                        require("study" !in fields) { "v1 备份不应包含学习状态字段" }
+                    } else {
+                        require("study" in fields) { "v2 备份缺少学习状态字段" }
+                    }
+                    val decoded = json.decodeFromString(OfflineTemplateEntry.serializer(), entryJson)
+                    val entry = if (archiveVersion == LEGACY_FORMAT_VERSION) decoded.copy(study = OfflineStudyState()) else decoded
                     validateEntry(entry, seenIds, seenCodes)
                     val cardSize = cardJson.encodeToString(TemplateCard.serializer(), entry.card).toByteArray(Charsets.UTF_8).size
                     require(cardSize <= MAX_CARD_BYTES) { "题卡超过备份容量限制" }
@@ -269,8 +282,10 @@ object OfflineBackupArchive {
         return text
     }
 
-    private fun validateManifest(manifest: OfflineBackupManifest) {
-        require(manifest.format == OfflineBackupManifest.FORMAT && manifest.version == FORMAT_VERSION) { "备份格式或版本不受支持" }
+    private fun validateManifest(manifest: OfflineBackupManifest, expectedVersion: Int) {
+        require(manifest.format == OfflineBackupManifest.FORMAT &&
+            manifest.version == expectedVersion &&
+            expectedVersion in LEGACY_FORMAT_VERSION..FORMAT_VERSION) { "备份格式或版本不受支持" }
         require(manifest.appVersion.isNotBlank() && manifest.appVersion.length <= 80) { "备份应用版本无效" }
         require(manifest.createdAtMillis >= 0L) { "备份时间无效" }
         require(manifest.themeMode in themeModes) { "备份主题设置无效" }
@@ -307,6 +322,7 @@ object OfflineBackupArchive {
             }
         }
         checkQuestions(entry.card.questions, 1)
+        validateOfflineStudyState(entry.study, entry.card)
     }
 
     private fun validateIdentity(id: String, code: String) {
@@ -341,7 +357,8 @@ object OfflineBackupArchive {
     private const val SALT_SIZE = 16
     private const val NONCE_PREFIX_SIZE = 8
     private const val HEADER_SIZE = MAGIC_SIZE + 1 + SALT_SIZE + NONCE_PREFIX_SIZE
-    private const val FORMAT_VERSION = 1
+    private const val FORMAT_VERSION = OfflineBackupManifest.FORMAT_VERSION
+    private const val LEGACY_FORMAT_VERSION = OfflineBackupManifest.LEGACY_FORMAT_VERSION
     private const val TAG_SIZE_BYTES = 16
     private const val RECORD_BYTES = 64 * 1024
     private const val MAX_CARDS = 10_000

@@ -335,6 +335,198 @@ class FileOfflineTemplateStoreTest {
     }
 
     @Test
+    fun studyStatePersistsInIndexAcrossRestartWithoutReencryptingImmutableBody() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val first = entry("first")
+        store.saveCard(first)
+        val body = fixture.cardFiles().single()
+        val bodyBytes = body.readBytes()
+        val storedBody = fixture.crypto.decrypt(body.readText())
+        assertFalse(storedBody.contains("\"study\""))
+
+        store.setFavorite(first.id, true)
+        store.setQuestionMark(first.id, "question-first", OfflineQuestionMark.IMPORTANT, true)
+        store.setQuestionMark(first.id, "question-first", OfflineQuestionMark.REVIEW, true)
+        val state = store.recordReading(first.id, "question-first", 2, 1234L)
+        val indexBytes = File(fixture.root, "index.enc").readBytes()
+
+        assertEquals(OfflineReadingPosition("question-first", "1", 2, 1234L), state.position)
+        assertArrayEquals(bodyBytes, body.readBytes())
+        assertTrue(store.summaries().single().favorite)
+        assertEquals(state.position, store.summaries().single().readingPosition)
+        assertEquals(1, store.summaries().single().markedQuestionCount)
+        assertEquals(state, fixture.open().studyState(first.id))
+        assertEquals(first.copy(study = state), fixture.open().card(first.id))
+        assertArrayEquals(indexBytes, File(fixture.root, "index.enc").readBytes())
+        assertArrayEquals(bodyBytes, fixture.cardFiles().single().readBytes())
+    }
+
+    @Test
+    fun sameCodeImportPreservesFavoriteAndRetainedMarksPrunesDeletedLeafAndPosition() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val initial = nestedEntry("same-code", listOf("leaf-a", "leaf-b"))
+        store.saveCard(initial)
+        store.setFavorite(initial.id, true)
+        store.setQuestionMark(initial.id, "leaf-a", OfflineQuestionMark.QUESTION, true)
+        store.setQuestionMark(initial.id, "leaf-b", OfflineQuestionMark.REVIEW, true)
+        store.recordReading(initial.id, "leaf-a", 0, 100L)
+
+        val incoming = nestedEntry("same-code", listOf("leaf-b")).copy(
+            study = OfflineStudyState(favorite = false, marks = mapOf("leaf-b" to setOf(OfflineQuestionMark.IMPORTANT))),
+        )
+        store.saveCard(incoming)
+
+        val state = fixture.open().studyState(initial.id)!!
+        assertTrue(state.favorite)
+        assertEquals(mapOf("leaf-b" to setOf(OfflineQuestionMark.REVIEW)), state.marks)
+        assertNull(state.position)
+        assertEquals(initial.id, store.summaries().single().id)
+        assertEquals(1, store.summaries().single().markedQuestionCount)
+
+        val newEntry = entry("untrusted-incoming-study").copy(study = OfflineStudyState(favorite = true))
+        store.saveCard(newEntry)
+        assertEquals(OfflineStudyState(), store.studyState(newEntry.id))
+    }
+
+    @Test
+    fun studyIndexCommitFailureRetainsPreviousStateAndNeverRewritesCardBody() {
+        val fixture = Fixture()
+        var rejectIndex = false
+        val store = fixture.open(writer = { file, bytes ->
+            if (rejectIndex && file.name == "index.enc") throw IOException("Synthetic study index failure")
+            OfflineLibraryFileIo.writeAtomically(file, bytes)
+        })
+        val card = entry("study-rollback")
+        store.saveCard(card)
+        store.setQuestionMark(card.id, "question-study-rollback", OfflineQuestionMark.QUESTION, true)
+        val indexBefore = File(fixture.root, "index.enc").readBytes()
+        val body = fixture.cardFiles().single()
+        val bodyBefore = body.readBytes()
+        rejectIndex = true
+
+        assertThrows(OfflineStorageException::class.java) { store.setFavorite(card.id, true) }
+        assertArrayEquals(indexBefore, File(fixture.root, "index.enc").readBytes())
+        assertArrayEquals(bodyBefore, body.readBytes())
+        rejectIndex = false
+        assertFalse(fixture.open().studyState(card.id)!!.favorite)
+        assertEquals(setOf(OfflineQuestionMark.QUESTION), fixture.open().studyState(card.id)!!.marks.values.single())
+    }
+
+    @Test
+    fun concurrentFavoriteAndMarkChangesDoNotLoseIndependentFields() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val card = nestedEntry("concurrent", listOf("leaf-a", "leaf-b"))
+        store.saveCard(card)
+        val start = java.util.concurrent.CountDownLatch(1)
+        val executor = java.util.concurrent.Executors.newFixedThreadPool(3)
+        try {
+            val favorite = executor.submit { start.await(); store.setFavorite(card.id, true) }
+            val firstMark = executor.submit { start.await(); store.setQuestionMark(card.id, "leaf-a", OfflineQuestionMark.IMPORTANT, true) }
+            val secondMark = executor.submit { start.await(); store.setQuestionMark(card.id, "leaf-b", OfflineQuestionMark.QUESTION, true) }
+            start.countDown()
+            favorite.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            firstMark.get(10, java.util.concurrent.TimeUnit.SECONDS)
+            secondMark.get(10, java.util.concurrent.TimeUnit.SECONDS)
+        } finally {
+            executor.shutdownNow()
+        }
+        val state = fixture.open().studyState(card.id)!!
+        assertTrue(state.favorite)
+        assertEquals(setOf(OfflineQuestionMark.IMPORTANT), state.marks.getValue("leaf-a"))
+        assertEquals(setOf(OfflineQuestionMark.QUESTION), state.marks.getValue("leaf-b"))
+    }
+
+    @Test
+    fun readingPositionUsesNestedDisplayLabelRejectsParentAndDoesNotRegressTimestamp() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val card = nestedEntry("nested-progress", listOf("leaf-a", "leaf-b"))
+        store.saveCard(card)
+        val first = store.recordReading(card.id, "leaf-b", 3, 2_000L)
+        assertEquals(OfflineReadingPosition("leaf-b", "5(2)", 3, 2_000L), first.position)
+        assertEquals(first, store.recordReading(card.id, "leaf-a", 0, 1_000L))
+        assertThrows(OfflineStorageException::class.java) { store.recordReading(card.id, "parent", 0, 3_000L) }
+        assertThrows(OfflineStorageException::class.java) { store.recordReading(card.id, "leaf-a", 4, 3_000L) }
+        assertThrows(OfflineStorageException::class.java) { store.recordReading(card.id, "leaf-a", 0, -1L) }
+        assertThrows(OfflineStorageException::class.java) {
+            store.setQuestionMark(card.id, "parent", OfflineQuestionMark.REVIEW, true)
+        }
+    }
+
+    @Test
+    fun deletingCardAndClearingLibraryDeleteStudyStateWithItsIndexRow() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val first = entry("delete-study")
+        val second = entry("clear-study")
+        store.saveCards(sequenceOf(first, second))
+        store.setFavorite(first.id, true)
+        store.setQuestionMark(second.id, "question-clear-study", OfflineQuestionMark.REVIEW, true)
+        store.deleteCard(first.id)
+        assertNull(fixture.open().studyState(first.id))
+        assertEquals(setOf(OfflineQuestionMark.REVIEW), fixture.open().studyState(second.id)!!.marks.values.single())
+        store.clearAll()
+        assertNull(fixture.open().studyState(second.id))
+    }
+
+    @Test
+    fun oldVersionOneIndexWithoutStudyFieldsOpensEmptyWithoutDestructiveRewrite() {
+        val fixture = Fixture()
+        val card = entry("legacy-index")
+        fixture.open().saveCard(card)
+        val index = File(fixture.root, "index.enc")
+        val before = index.readBytes()
+
+        val restarted = fixture.open()
+        assertEquals(OfflineStudyState(), restarted.studyState(card.id))
+        assertFalse(restarted.summaries().single().favorite)
+        assertNull(restarted.summaries().single().readingPosition)
+        assertEquals(0, restarted.summaries().single().markedQuestionCount)
+        assertArrayEquals(before, index.readBytes())
+    }
+
+    @Test
+    fun replaceAllRejectsInvalidStudyReferenceBeforeReplacingExistingLibrary() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val old = entry("old-valid")
+        store.saveCard(old)
+        val indexBefore = File(fixture.root, "index.enc").readBytes()
+        val invalid = entry("invalid-restored").copy(study = OfflineStudyState(
+            favorite = true,
+            position = OfflineReadingPosition("does-not-exist", "1", 0, 1L),
+        ))
+        assertThrows(OfflineStorageException::class.java) {
+            store.replaceAll(sequenceOf(invalid), emptyList())
+        }
+        assertArrayEquals(indexBefore, File(fixture.root, "index.enc").readBytes())
+        assertEquals(listOf(old.id), fixture.open().summaries().map { it.id })
+        assertEquals(1, fixture.cardFiles().size)
+    }
+
+    @Test
+    fun replacementIndexPublishesExplicitStudyStateAndLegacyReplacementClearsIt() {
+        val fixture = Fixture()
+        val store = fixture.open()
+        val card = nestedEntry("replace-study", listOf("leaf-a", "leaf-b"))
+        store.saveCard(card)
+        store.setFavorite(card.id, true)
+        val restored = card.copy(study = OfflineStudyState(
+            position = OfflineReadingPosition("leaf-b", "5(2)", 1, 9L),
+            marks = mapOf("leaf-a" to setOf(OfflineQuestionMark.REVIEW)),
+        ))
+        store.replaceAll(sequenceOf(restored), emptyList())
+        assertEquals(restored.study, fixture.open().studyState(card.id))
+        assertFalse(fixture.open().summaries().single().favorite)
+        assertEquals(1, fixture.open().summaries().single().markedQuestionCount)
+        store.replaceAll(sequenceOf(card), emptyList())
+        assertEquals(OfflineStudyState(), fixture.open().studyState(card.id))
+    }
+
+    @Test
     fun conflictingIdsNeverSilentlyReplaceDifferentCards() {
         val fixture = Fixture()
         val store = fixture.open()
@@ -359,8 +551,10 @@ class FileOfflineTemplateStoreTest {
         // Synthetic test-only key; no Android credentials, keystore, or signing data are read.
         private val key = SecretKeySpec(ByteArray(16) { (it + 3).toByte() }, "AES")
         var decryptions = 0
+        var encryptions = 0
         var failEncryption = false
         fun encrypt(plain: String): String {
+            encryptions++
             if (failEncryption) throw IOException("Synthetic encryption failure")
             val cipher = Cipher.getInstance("AES/GCM/NoPadding")
             cipher.init(Cipher.ENCRYPT_MODE, key)
@@ -389,6 +583,17 @@ class FileOfflineTemplateStoreTest {
             snapshot = null
         }
     }
+
+    private fun nestedEntry(code: String, leafIds: List<String>) = OfflineTemplateEntry(
+        id = UUID.randomUUID().toString(),
+        card = TemplateCard(code, "嵌套合成题卡 $code", listOf(QuestionItem(
+            id = "parent", order = "5", contentHtml = "父题", options = emptyList(), answer = "", explanationHtml = "",
+            children = leafIds.mapIndexed { index, id -> QuestionItem(
+                id = id, order = "${index + 1}", contentHtml = "子题 $id", options = emptyList(), answer = "", explanationHtml = "",
+            ) },
+        ))),
+        subject = "物理", sourceLabel = "$code.json",
+    )
 
     private fun entry(code: String, content: String = "合成题干", subject: String = "物理") = OfflineTemplateEntry(
         id = UUID.randomUUID().toString(),

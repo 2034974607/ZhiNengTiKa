@@ -37,6 +37,8 @@ import app.zhinengtika.nativeapp.data.CredentialVault
 import app.zhinengtika.nativeapp.data.DraftStore
 import app.zhinengtika.nativeapp.data.HistoryStore
 import app.zhinengtika.nativeapp.data.OfflineTemplateStore
+import app.zhinengtika.nativeapp.data.OfflineCardSummary
+import app.zhinengtika.nativeapp.data.OfflineStudyViewModel
 import app.zhinengtika.nativeapp.data.StudentAccount
 import app.zhinengtika.nativeapp.data.StudentApi
 import app.zhinengtika.nativeapp.data.TemplateCache
@@ -55,12 +57,12 @@ private const val HOME = "home"
 private const val ACCOUNT = "account"
 private const val SETTINGS = "settings"
 private const val SCANNER = "scanner"
-private const val OFFLINE = "offline"
+private const val OFFLINE = "offline?favorites={favorites}"
 private const val DETAIL = "detail/{code}"
 private const val OFFLINE_DETAIL = "offline-detail/{id}"
 
 @Composable
-fun AppRoot(context: Context, backupModel: BackupViewModel) {
+fun AppRoot(context: Context, backupModel: BackupViewModel, studyModel: OfflineStudyViewModel) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val api = remember { StudentApi() }
@@ -74,6 +76,10 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
     val snackbar = remember { SnackbarHostState() }
     var themeMode by remember { mutableStateOf(uiPrefs.themeMode()) }
     val backupState by backupModel.state.collectAsStateWithLifecycle()
+    val studyState by studyModel.state.collectAsStateWithLifecycle()
+    val studyRevision by studyModel.revision.collectAsStateWithLifecycle()
+    val favoriteSaving by studyModel.favoriteSaving.collectAsStateWithLifecycle()
+    var resumeCard by remember { mutableStateOf<OfflineCardSummary?>(null) }
     val backupBusy = backupState.busy
     BackHandler(enabled = backupBusy) { }
     var account by remember { mutableStateOf<StudentAccount?>(null) }
@@ -166,6 +172,27 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
     val currentRoute = backStack?.destination?.route
     val showNavigation = currentRoute in setOf(HOME, ACCOUNT, SETTINGS)
 
+    LaunchedEffect(currentRoute, studyRevision) {
+        if (currentRoute == HOME) {
+            try {
+                resumeCard = withContext(Dispatchers.IO) {
+                    offlineStore.summaries().filter { it.readingPosition != null }
+                        .maxByOrNull { it.readingPosition!!.readAtMillis }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (_: Exception) {
+                resumeCard = null
+                snackbar.showSnackbar("继续阅读记录暂时不可读取")
+            }
+        }
+    }
+    LaunchedEffect(studyState.message) {
+        val message = studyState.message ?: return@LaunchedEffect
+        snackbar.showSnackbar(message)
+        studyModel.consumeMessage()
+    }
+
     ZhiNengTiKaTheme(themeMode = themeMode) {
         if (backupBusy) {
             AlertDialog(
@@ -217,7 +244,10 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
                         onFetch = ::openTemplate,
                         onOpenHistory = ::openTemplate,
                         onScan = { navController.navigate(SCANNER) },
-                        onOpenOfflineLibrary = { navController.navigate(OFFLINE) },
+                        onOpenOfflineLibrary = { navController.navigate("offline") },
+                        onOpenFavorites = { navController.navigate("offline?favorites=true") },
+                        resumeCard = resumeCard,
+                        onResumeCard = { id -> navController.navigate("offline-detail/${Uri.encode(id)}") },
                     )
                 }
                 composable(ACCOUNT) {
@@ -283,11 +313,12 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
                             uiPrefs.setThemeMode(mode)
                         },
                         backupBusy = backupBusy,
-                        onCreateBackup = backupModel::create,
-                        onRestoreBackup = backupModel::restore,
+                        onCreateBackup = { uri, passphrase -> backupModel.create(uri, passphrase, studyModel::awaitIdle) },
+                        onRestoreBackup = { uri, passphrase -> backupModel.restore(uri, passphrase, studyModel::awaitIdle) },
                         onClearOfflineLibrary = {
                             scope.launch {
                                 try {
+                                    studyModel.awaitIdle()
                                     withContext(Dispatchers.IO) { offlineStore.clearAll() }
                                     snackbar.showSnackbar("离线资料库已清除")
                                 } catch (_: Exception) {
@@ -297,9 +328,17 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
                         },
                     )
                 }
-                composable(OFFLINE) {
+                composable(
+                    route = OFFLINE,
+                    arguments = listOf(navArgument("favorites") { type = NavType.BoolType; defaultValue = false }),
+                ) { entry ->
                     OfflineLibraryScreen(
                         store = offlineStore,
+                        initialFavoritesOnly = entry.arguments?.getBoolean("favorites") == true,
+                        refreshKey = studyRevision,
+                        favoriteSaving = favoriteSaving,
+                        onSetFavorite = studyModel::setLibraryFavorite,
+                        onFlushStudy = studyModel::awaitIdle,
                         onBack = { navController.popBackStack() },
                         onOpenCard = { id -> navController.navigate("offline-detail/${Uri.encode(id)}") },
                         onMessage = { message -> scope.launch { snackbar.showSnackbar(message) } },
@@ -376,6 +415,7 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
                     var entryState by remember(id) { mutableStateOf<app.zhinengtika.nativeapp.data.OfflineTemplateEntry?>(null) }
                     var loadError by remember(id) { mutableStateOf<String?>(null) }
                     LaunchedEffect(id) {
+                        studyModel.open(id)
                         val result = runCatching {
                             withContext(Dispatchers.IO) { offlineStore.card(id) }
                         }
@@ -398,6 +438,13 @@ fun AppRoot(context: Context, backupModel: BackupViewModel) {
                         onLogin = {},
                         readOnly = true,
                         offlineSourceLabel = entryState?.sourceLabel,
+                        offlineStudy = studyState.takeIf { it.id == id }?.study,
+                        offlineStudyLoading = studyState.id != id || studyState.loading,
+                        offlineStudySaving = studyState.id == id && studyState.saving,
+                        onSetFavorite = { favorite -> studyModel.setFavorite(id, favorite) },
+                        onSetQuestionMark = { questionId, mark, marked -> studyModel.setQuestionMark(id, questionId, mark, marked) },
+                        onReadingPosition = { questionId, tab -> studyModel.recordReading(id, questionId, tab) },
+                        onFlushStudy = studyModel::awaitIdle,
                     )
                 }
             }

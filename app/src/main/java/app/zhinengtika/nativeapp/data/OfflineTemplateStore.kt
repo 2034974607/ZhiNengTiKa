@@ -45,6 +45,12 @@ class OfflineTemplateStore(context: Context) {
     fun card(id: String): OfflineTemplateEntry? = engine.card(id)
     fun cards(): List<OfflineTemplateEntry> = engine.cards()
     fun directory(): List<DirectoryEntry> = engine.directory()
+    fun studyState(id: String): OfflineStudyState? = engine.studyState(id)
+    fun setFavorite(id: String, favorite: Boolean): OfflineStudyState = engine.setFavorite(id, favorite)
+    fun setQuestionMark(id: String, questionId: String, mark: OfflineQuestionMark, marked: Boolean): OfflineStudyState =
+        engine.setQuestionMark(id, questionId, mark, marked)
+    fun recordReading(id: String, questionId: String, tab: Int, readAtMillis: Long): OfflineStudyState =
+        engine.recordReading(id, questionId, tab, readAtMillis)
     fun saveCard(entry: OfflineTemplateEntry) = engine.saveCard(entry)
     fun saveCards(entries: Sequence<OfflineTemplateEntry>) = engine.saveCards(entries)
     fun <T> withBackupSnapshot(block: (List<DirectoryEntry>, Int, Sequence<OfflineTemplateEntry>) -> T): T =
