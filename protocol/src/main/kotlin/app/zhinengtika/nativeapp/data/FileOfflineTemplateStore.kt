@@ -63,6 +63,49 @@ class FileOfflineTemplateStore(
         Unit
     }
 
+    /** Hold the library lock and decode the index once while the caller streams card bodies. */
+    fun <T> withBackupSnapshot(block: (List<DirectoryEntry>, Int, Sequence<OfflineTemplateEntry>) -> T): T =
+        access("备份离线资料库") {
+            val snapshot = ready()
+            block(snapshot.directory, snapshot.cards.size, snapshot.cards.asSequence().map(::readCard))
+        }
+
+    /** Replace the complete library with one index commit; a failed stream leaves the old index intact. */
+    fun replaceAll(
+        entries: Sequence<OfflineTemplateEntry>,
+        directory: List<DirectoryEntry>,
+        checkCancelled: () -> Unit = {},
+    ): Unit = access("恢复离线资料库") {
+            ensureDirectories()
+            val transaction = Transaction(OfflineLibraryIndex(legacyMigrationComplete = true), updateDirectoryFromCards = false)
+            var published = false
+            try {
+                directory.forEach(transaction::saveDirectory)
+                entries.forEach(transaction::saveCard)
+                val replacement = transaction.index(migrationComplete = true)
+                checkCancelled()
+                commit(replacement)
+                published = true
+                recovered = false
+                runCatching { clearLegacy() }
+                runCatching { collectUnused(replacement) }
+                Unit
+            } catch (error: Throwable) {
+                if (!published) {
+                    for (file in transaction.createdFiles) {
+                        try {
+                            deleteOwnedCardFile(file)
+                        } catch (cleanupError: Exception) {
+                            error.addSuppressed(cleanupError)
+                        }
+                    }
+                } else {
+                    recovered = false
+                }
+                throw error
+            }
+        }
+
     fun saveDirectory(entries: List<DirectoryEntry>): Unit = access("保存离线目录") {
         val before = ready()
         transact(before) { transaction -> entries.forEach(transaction::saveDirectory) }
@@ -167,7 +210,7 @@ class FileOfflineTemplateStore(
         }
     }
 
-    private inner class Transaction(before: OfflineLibraryIndex) {
+    private inner class Transaction(before: OfflineLibraryIndex, private val updateDirectoryFromCards: Boolean = true) {
         private val cards = before.cards.associateByTo(linkedMapOf()) { it.summary.code }
         private val directory = before.directory.associateByTo(linkedMapOf()) { it.code }
         val createdFiles = mutableListOf<File>()
@@ -207,11 +250,13 @@ class FileOfflineTemplateStore(
                 fileName = file.name, cardBytes = cardBytes.toLong(), plainSha256 = sha256(plain),
             )
             totalBytes = nextTotal
-            val oldDirectory = directory[code]
-            saveDirectory(DirectoryEntry(
-                id = oldDirectory?.id ?: UUID.randomUUID().toString(), code = code,
-                title = entry.card.title, subject = subject, sourceLabel = entry.sourceLabel,
-            ))
+            if (updateDirectoryFromCards) {
+                val oldDirectory = directory[code]
+                saveDirectory(DirectoryEntry(
+                    id = oldDirectory?.id ?: UUID.randomUUID().toString(), code = code,
+                    title = entry.card.title, subject = subject, sourceLabel = entry.sourceLabel,
+                ))
+            }
         }
 
         fun saveDirectory(incoming: DirectoryEntry) {

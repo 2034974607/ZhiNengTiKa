@@ -2,7 +2,10 @@
 
 package app.zhinengtika.nativeapp.ui
 
+import android.net.Uri
 import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.annotation.DrawableRes
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
@@ -25,23 +28,28 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
 import androidx.compose.material.icons.automirrored.outlined.OpenInNew
+import androidx.compose.material.icons.outlined.Backup
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.DeleteOutline
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.Info
 import androidx.compose.material.icons.outlined.Palette
+import androidx.compose.material.icons.outlined.Restore
 import androidx.compose.material.icons.outlined.Shield
 import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.SystemUpdate
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -50,7 +58,9 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,12 +75,18 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import app.zhinengtika.nativeapp.BuildConfig
 import app.zhinengtika.nativeapp.R
+import app.zhinengtika.nativeapp.data.NativeReleaseCheck
+import app.zhinengtika.nativeapp.data.NativeReleaseChecker
 import app.zhinengtika.nativeapp.data.UiPreferences
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 @Composable
@@ -79,11 +95,42 @@ fun SettingsScreen(
     themeMode: UiPreferences.ThemeMode,
     onThemeModeChange: (UiPreferences.ThemeMode) -> Unit,
     onClearOfflineLibrary: () -> Unit,
+    onCreateBackup: (Uri, CharArray) -> Unit,
+    onRestoreBackup: (Uri, CharArray) -> Unit,
+    backupBusy: Boolean,
 ) {
     var confirmClear by remember { mutableStateOf(false) }
     var confirmClearLibrary by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf<Section?>(null) }
+    var backupAction by rememberSaveable { mutableStateOf<BackupAction?>(null) }
+    var backupPassword by remember { mutableStateOf("") }
+    var confirmBackupPassword by remember { mutableStateOf("") }
+    var pendingBackupUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var updateChecking by remember { mutableStateOf(false) }
+    var updateDescription by remember { mutableStateOf("仅检查原生 Android 版发布") }
+    var availableRelease by remember { mutableStateOf<NativeReleaseCheck.UpdateAvailable?>(null) }
     val context = LocalContext.current
+    val uriHandler = LocalUriHandler.current
+    val scope = rememberCoroutineScope()
+    val releaseChecker = remember { NativeReleaseChecker() }
+    val createBackupLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/octet-stream"),
+    ) { uri ->
+        if (uri != null) {
+            pendingBackupUri = uri.toString()
+            backupPassword = ""
+            confirmBackupPassword = ""
+            backupAction = BackupAction.CREATE
+        }
+    }
+    val openBackupLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) {
+            pendingBackupUri = uri.toString()
+            backupPassword = ""
+            confirmBackupPassword = ""
+            backupAction = BackupAction.RESTORE
+        }
+    }
     var legalAssets by remember { mutableStateOf<List<String>>(emptyList()) }
     var legalAsset by remember { mutableStateOf<String?>(null) }
     var legalText by remember { mutableStateOf("正在读取…") }
@@ -98,6 +145,29 @@ fun SettingsScreen(
         legalText = withContext(Dispatchers.IO) {
             runCatching { context.assets.open("legal/$name").bufferedReader(Charsets.UTF_8).use { it.readText() } }
                 .getOrDefault("无法读取许可文本，请查看随安装包提供的完整源码与许可证。")
+        }
+    }
+    fun checkNativeUpdates() {
+        if (updateChecking || backupBusy) return
+        scope.launch {
+            updateChecking = true
+            updateDescription = "正在检查原生版发布…"
+            availableRelease = null
+            try {
+                when (val result = withContext(Dispatchers.IO) { releaseChecker.check(BuildConfig.VERSION_NAME) }) {
+                    is NativeReleaseCheck.UpToDate -> updateDescription = "未发现更新的原生稳定版（当前 ${result.currentVersion}）"
+                    is NativeReleaseCheck.UpdateAvailable -> {
+                        availableRelease = result
+                        updateDescription = "发现原生版 ${result.latestVersion}"
+                    }
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (error: Exception) {
+                updateDescription = error.message?.let { "检查失败：$it" } ?: "检查失败，请稍后重试"
+            } finally {
+                updateChecking = false
+            }
         }
     }
 
@@ -140,6 +210,32 @@ fun SettingsScreen(
                     title = "应用版本",
                     description = BuildConfig.VERSION_NAME,
                 )
+                SettingsRow(
+                    icon = Icons.Outlined.SystemUpdate,
+                    title = if (updateChecking) "正在检查更新" else "检查原生版更新",
+                    description = updateDescription,
+                    onClick = { checkNativeUpdates() },
+                )
+                SettingsRow(
+                    icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                    title = "手动查看发布页",
+                    description = "GitHub 限流或检查失败时可在浏览器查看 native-v 标签",
+                    onClick = {
+                        runCatching { uriHandler.openUri(NativeReleaseChecker.RELEASES_PAGE) }
+                            .onFailure { Toast.makeText(context, "无法打开 GitHub 发布页。", Toast.LENGTH_LONG).show() }
+                    },
+                )
+                availableRelease?.let { release ->
+                    SettingsRow(
+                        icon = Icons.AutoMirrored.Outlined.OpenInNew,
+                        title = "查看原生版 ${release.latestVersion}",
+                        description = "打开 GitHub 发布说明与 APK 下载",
+                        onClick = {
+                            runCatching { uriHandler.openUri(release.releaseUrl) }
+                                .onFailure { Toast.makeText(context, "无法打开 GitHub 发布页。", Toast.LENGTH_LONG).show() }
+                        },
+                    )
+                }
                 SettingsRow(
                     icon = Icons.Outlined.Code,
                     title = "关于智能题卡",
@@ -224,6 +320,30 @@ fun SettingsScreen(
                 }
             }
 
+            SettingsHeading("备份与恢复")
+            SettingsGroup {
+                SettingsRow(
+                    icon = Icons.Outlined.Backup,
+                    title = if (backupBusy) "正在处理备份" else "创建加密备份",
+                    description = "离线题卡与主题；不包含账号凭证、在线记录或草稿",
+                    onClick = if (backupBusy) null else {
+                        {
+                            runCatching { createBackupLauncher.launch("zhinengtika-backup-${BuildConfig.VERSION_NAME}.ntkb") }
+                                .onFailure { Toast.makeText(context, "无法打开文件保存位置，请检查文档应用。", Toast.LENGTH_LONG).show() }
+                        }
+                    },
+                )
+                SettingsRow(
+                    icon = Icons.Outlined.Restore,
+                    title = "恢复加密备份",
+                    description = "验证口令后替换当前离线资料库与主题",
+                    onClick = if (backupBusy) null else {
+                        { runCatching { openBackupLauncher.launch(arrayOf("*/*")) }
+                            .onFailure { Toast.makeText(context, "无法打开文件选择器。", Toast.LENGTH_LONG).show() } }
+                    },
+                )
+            }
+
             SettingsHeading("数据管理")
             SettingsGroup {
                 SettingsRow(
@@ -243,7 +363,7 @@ fun SettingsScreen(
                     icon = Icons.Outlined.DeleteOutline,
                     title = "清除离线资料库",
                     description = "删除已导入的离线题卡与目录",
-                    onClick = { confirmClearLibrary = true },
+                    onClick = if (backupBusy) null else { { confirmClearLibrary = true } },
                     tint = MaterialTheme.colorScheme.error,
                 )
             }
@@ -286,6 +406,87 @@ fun SettingsScreen(
                 }
             },
             confirmButton = { TextButton(onClick = { legalAsset = null }) { Text("返回") } },
+        )
+    }
+    if (backupAction != null) {
+        val creating = backupAction == BackupAction.CREATE
+        val passwordValid = backupPassword.length in 12..128 &&
+            (!creating || backupPassword == confirmBackupPassword)
+        AlertDialog(
+            onDismissRequest = {
+                backupAction = null
+                pendingBackupUri = null
+                backupPassword = ""
+                confirmBackupPassword = ""
+            },
+            title = { Text(if (creating) "创建加密备份" else "恢复加密备份") },
+            text = {
+                Column(
+                    Modifier.heightIn(max = 440.dp).verticalScroll(rememberScrollState()),
+                    verticalArrangement = Arrangement.spacedBy(12.dp),
+                ) {
+                    Text(
+                        if (creating) {
+                            "备份包含离线题卡、目录和主题设置。口令至少 12 个字符；忘记口令后无法解密。"
+                        } else {
+                            "恢复会整体替换当前离线题卡、目录和主题。账号、在线记录和草稿不会更改；口令错误或文件损坏时不会写入。"
+                        },
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                    OutlinedTextField(
+                        value = backupPassword,
+                        onValueChange = { if (it.length <= 128) backupPassword = it },
+                        label = { Text("备份口令") },
+                        singleLine = true,
+                        visualTransformation = PasswordVisualTransformation(),
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    if (creating) {
+                        OutlinedTextField(
+                            value = confirmBackupPassword,
+                            onValueChange = { if (it.length <= 128) confirmBackupPassword = it },
+                            label = { Text("再次输入口令") },
+                            singleLine = true,
+                            visualTransformation = PasswordVisualTransformation(),
+                            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password),
+                            modifier = Modifier.fillMaxWidth(),
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    enabled = passwordValid && !backupBusy,
+                    onClick = {
+                        val uri = pendingBackupUri?.let(Uri::parse)
+                        val passphrase = backupPassword.toCharArray()
+                        backupAction = null
+                        pendingBackupUri = null
+                        backupPassword = ""
+                        confirmBackupPassword = ""
+                        if (uri == null) {
+                            passphrase.fill(0.toChar())
+                            Toast.makeText(context, "请重新选择备份文件。", Toast.LENGTH_LONG).show()
+                        } else if (creating) {
+                            onCreateBackup(uri, passphrase)
+                        } else {
+                            onRestoreBackup(uri, passphrase)
+                        }
+                    },
+                ) {
+                    Text(if (creating) "加密并保存" else "恢复并替换")
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    backupAction = null
+                    pendingBackupUri = null
+                    backupPassword = ""
+                    confirmBackupPassword = ""
+                }) { Text("取消") }
+            },
         )
     }
     if (confirmClear) {
@@ -470,12 +671,16 @@ private fun rememberGitHubOpener(path: String): () -> Unit {
     }
 }
 
+private enum class BackupAction { CREATE, RESTORE }
+
 private enum class Section(val title: String, val body: String) {
     DATA(
         "清除范围说明",
         "扫码、导入、搜索和 HTML 导出都在本机完成。账号会话、题卡副本、浏览历史、草稿、离线资料库和提交状态使用 Android Keystore 加密存储；密码不会保存。\n\n" +
             "· “清除在线缓存与历史” 只删除所有账号线上题卡的加密缓存和最近访问记录；不会退出账号、不会删除已提交作业，也不会清除草稿或提交状态标记。\n\n" +
             "· “清除离线资料库” 只删除 SAF 导入/演示的离线题卡与目录记录。\n\n" +
+            "· “创建加密备份” 保存离线题卡、目录和主题，不含账号、在线记录、草稿、照片或设备密钥；请妥善保管文件和口令。\n\n" +
+            "· “恢复加密备份” 整体替换离线资料库和主题；口令错误或文件损坏时不写入。\n\n" +
             "· 手动解锁提交只清除本机的“结果未知”标记，不会改变服务端状态。",
     ),
     FAQ(
@@ -484,7 +689,9 @@ private enum class Section(val title: String, val body: String) {
             "2. 导入的题卡能提交吗？不能。导入内容始终只读，不构成账号身份或提交依据。\n" +
             "3. 提交结果未知怎么办？应用不会自动重试不可撤回的提交。请先在服务端人工核实，再决定是否解锁本机标记。\n" +
             "4. 扫码上传图片吗？不上传。二维码在本机识别，不会把图片发给第三方服务。\n" +
-            "5. 没有网络能用吗？可查看已缓存/已导入的题卡；新题卡查询和提交需要网络。",
+            "5. 没有网络能用吗？可查看已缓存/已导入的题卡；新题卡查询、提交和检查更新需要网络。\n" +
+            "6. 换手机怎样保留题库？先创建加密备份，再在新手机选择文件并输入口令恢复。恢复会替换整个离线资料库；忘记口令无法解密。账号和在线草稿需另行处理。\n" +
+            "7. 检查更新失败怎么办？可点“手动查看发布页”，查找 native-v 标签的原生稳定版。",
     ),
     ABOUT(
         "关于",
@@ -494,7 +701,9 @@ private enum class Section(val title: String, val body: String) {
     PRIVACY(
         "隐私说明",
         "密码仅在登录请求中使用，不写入本机存储。账号会话、题卡、历史、草稿、离线资料和提交状态经 Android Keystore 密钥加密后保存在应用私有目录。\n" +
-            "应用不含广告与统计 SDK；不会上传题库、通讯录或相册。二维码识别在本机进行。查询题卡与提交作业会连接新教育服务。",
+            "应用不含广告与统计 SDK；不会上传题库、通讯录或相册。二维码识别在本机进行。查询题卡与提交作业会连接新教育服务。\n\n" +
+            "手动检查更新会连接 GitHub 公共发布接口，不附带学生账号凭证。\n\n" +
+            "手动备份使用独立口令加密离线题卡、目录和主题，只保存到你选择的位置，不导出账号或设备密钥。口令不保存且无法找回；若选择云盘，文件由该文档提供方处理。系统自动备份仍关闭。",
     ),
     OPEN_SOURCE(
         "开源说明",

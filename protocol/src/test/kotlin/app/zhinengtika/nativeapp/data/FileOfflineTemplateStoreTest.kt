@@ -308,6 +308,33 @@ class FileOfflineTemplateStoreTest {
     }
 
     @Test
+    fun replaceAllReplacesLibraryAtomicallyAndKeepsOldDataWhenIndexCommitFails() {
+        val fixture = Fixture()
+        var rejectIndex = false
+        val store = fixture.open(writer = { file, bytes ->
+            if (rejectIndex && file.name == "index.enc") throw IOException("Synthetic restore commit failure")
+            OfflineLibraryFileIo.writeAtomically(file, bytes)
+        })
+        val original = entry("original-card")
+        store.saveCard(original)
+        val replacement = entry("replacement-card")
+        rejectIndex = true
+
+        assertThrows(OfflineStorageException::class.java) {
+            store.replaceAll(sequenceOf(replacement), emptyList())
+        }
+        assertEquals(listOf(original.card.code), fixture.open().summaries().map { it.code })
+        assertEquals(1, fixture.cardFiles().size)
+
+        rejectIndex = false
+        val directory = DirectoryEntry("restored-directory", "restored-only", "保留无题卡目录", "物理", "backup")
+        store.replaceAll(sequenceOf(replacement), listOf(directory))
+        assertEquals(listOf(replacement.card.code), fixture.open().summaries().map { it.code })
+        assertEquals(setOf(directory.code), fixture.open().directory().map { it.code }.toSet())
+        assertEquals(replacement.id, fixture.open().card(replacement.id)!!.id)
+    }
+
+    @Test
     fun conflictingIdsNeverSilentlyReplaceDifferentCards() {
         val fixture = Fixture()
         val store = fixture.open()

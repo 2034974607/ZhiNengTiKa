@@ -146,7 +146,20 @@ python3 tools/acceptance-device.py \
 
 源码不包含预编译依赖、SDK、大型主机工具下载或秘密材料。工具下载/仓库标签可能变化；脚本用固定摘要检测变化并停止。上述摘要只能固定本次取得的内容，不能替代上游可重复构建的证明。
 
-## 生成交付目录
+## 1.0.4 更新与备份构建
+
+沿用已有工程外签名身份，不重新生成密钥：
+
+```sh
+python3 tools/build-android.py --release -- \
+  :protocol:test :app:assembleDebug :app:assembleRelease \
+  :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease
+python3 tools/verify-apks.py
+```
+
+本轮完整源码快照包含尚未提交的新增文件；不要只用 `git archive HEAD` 生成对应源码。旧的 `package-delivery.py` / `package-offline-fix.py` 固定了历史版本、测试数量或设备证据要求，不能直接作为 1.0.4 打包入口。当前 APK、源码快照和构建/核验证据另存到新目录，不覆盖已有下载；不附带私钥、密码、SDK 或依赖缓存。具体结果见[测试报告](TESTING.md)。
+
+## 生成交付目录（1.0.0 历史流程）
 
 完成三个 APK、协议测试、两种 Lint、依赖清单和 APK 核验后，更新[依赖许可清单](docs/third-party-notices.md)，提交所有计划交付的源码与文档。然后运行[打包脚本](tools/package-delivery.py)，显式传入本次成功的构建日志：
 

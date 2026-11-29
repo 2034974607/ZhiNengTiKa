@@ -47,6 +47,10 @@ class OfflineTemplateStore(context: Context) {
     fun directory(): List<DirectoryEntry> = engine.directory()
     fun saveCard(entry: OfflineTemplateEntry) = engine.saveCard(entry)
     fun saveCards(entries: Sequence<OfflineTemplateEntry>) = engine.saveCards(entries)
+    fun <T> withBackupSnapshot(block: (List<DirectoryEntry>, Int, Sequence<OfflineTemplateEntry>) -> T): T =
+        engine.withBackupSnapshot(block)
+    fun replaceAll(entries: Sequence<OfflineTemplateEntry>, directory: List<DirectoryEntry>, checkCancelled: () -> Unit = {}) =
+        engine.replaceAll(entries, directory, checkCancelled)
     fun saveDirectory(entries: List<DirectoryEntry>) = engine.saveDirectory(entries)
     fun deleteCard(id: String) = engine.deleteCard(id)
     fun deleteDirectory(id: String) = engine.deleteDirectory(id)

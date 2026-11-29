@@ -297,7 +297,7 @@ object TemplateTransfer {
     }
 
     // Bound even ignored JSON metadata before the JSON library builds its tree.
-    private fun checkJsonNesting(text: String) {
+    internal fun checkJsonNesting(text: String) {
         var depth = 0
         var quoted = false
         var escaped = false

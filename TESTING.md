@@ -1,5 +1,35 @@
 # 测试与验收
 
+## 1.0.4 更新检查与加密备份
+
+2026-11-29 使用工程已有的 ARM64/proot 构建入口重新运行协议测试：**76 项通过，0 失败、0 错误、0 跳过**。其中原有 60 项、本轮存储原子替换回归 1 项、新备份归档 4 项、备份恢复 5 项、原生更新检查 6 项。没有跳过网络测试；本机 MockWebServer 使用既有 `-Djdk.net.usePlainSocketImpl=true` 主机选项，未改变应用网络配置。
+
+| 新增范围 | 数量 | 实际断言 |
+|---|---:|---|
+| OfflineBackupArchiveTest | 4 | 清单/题卡往返且密文无明文题干；错口令、篡改、截断和数量不符拒绝；无效或重复目录记录在读取余下记录前被拒绝 |
+| OfflineBackupRestoreTest | 5 | 不同合成密钥重加密；跨 64 KiB 记录；自定义/缺失目录精确保留；坏终止块和提交前取消保留旧索引；受损旧索引可恢复；空备份替换为空；存储上限 8 MiB 题卡完整往返 |
+| NativeReleaseCheckerTest | 6 | 数字版本比较、忽略 Qt/草稿/预发布、跨页原生标签、不建议降级、限流/无原生错误、固定仓库发布链接；取消真实在途 HTTP Call 后无后续请求 |
+| FileOfflineTemplateStoreTest 新增方法 | 1 | 替换索引提交失败时保留原库并清理新暂存文件 |
+
+JUnit XML 位于 `protocol/build/test-results/test/`，HTML 报告位于 `protocol/build/reports/tests/test/`。初次直接调用 Gradle 未带上述 proot socket 选项，MockWebServer 的队列关闭失败；此后按既有构建入口重跑成功。早先一轮构建日志停在 Release 阶段且没有退出记录，不能当成完整构建成功。
+
+复现：
+
+```sh
+python3 tools/build-android.py --release -- \
+  :protocol:test :app:assembleDebug :app:assembleRelease \
+  :app:assembleDebugAndroidTest :app:lintDebug :app:lintRelease
+python3 tools/verify-apks.py
+```
+
+完整签名构建成功，用时 **9 分 40 秒**，134 项任务中 72 项执行、13 项来自缓存、49 项 `UP-TO-DATE`，日志为 `artifacts/logs/20261129T070844.367352Z.log`。Debug、签名 Release 和 instrumentation 测试 APK 均已生成。Debug / Release Lint 均为 **0 错误、4 警告、3 提示**；三个 Navigation 旧自定义检查注册器无法运行，另有一个冗余资源目录警告，提示为既有整型状态装箱建议。原始报告与工具链警告保留，不能据此声称所有静态规则完整覆盖。
+
+完成提示时序修正后，三个 APK 又按当前源码刷新成功，用时 **4 分 38 秒**，119 项任务中 15 项执行、104 项 `UP-TO-DATE`，日志为 `artifacts/logs/20261129T071848.250616Z.log`。本次仅刷新 Android 产物，协议源码未再变化，未重复执行 76 项测试。两份成功构建日志随本轮交付证据保留。
+
+最终三个 APK 均通过签名、版本/包名、最低 API 26 / 目标 API 35、ZIP CRC、ZIP 对齐及 64 位原生库 16 KiB 对齐核验。Release 不可调试，证书与 Debug 独立，测试包沿用 Debug 证书。Release 为 **2,792,203 字节**，SHA-256 为 `fbfc0ee60d4e49f6f672219257e1f8c99308190278bb6762f4dde2cc3a96f6fe`；Debug 为 22,046,382 字节，测试 APK 为 984,078 字节。完整摘要、公开证书和原始核验输出见 `artifacts/evidence/apk-verification.json` 及交付归档的 `evidence/`，核验不安装或运行应用。
+
+当前 instrumentation 源码共 4 个场景，本轮仅编译，没有安装或执行；历史两个真机测试不能记为本轮新功能通过。本轮没有执行实际 SAF 读写、Android Keystore 跨设备恢复、旋转/后台进程终止、最大容量堆内存与耗时，或安装后访问 GitHub。主机跨密钥测试不能等同于真机换机验收。真实学生 API 也未调用。操作步骤和事务边界见[更新与备份说明](docs/backup-and-updates.md)。
+
 ## 1.0.1 离线整库修复回归
 
 本轮新增的文件存储（17 项）、科目识别（6 项）与批量导入（5 项）测试，与原 32 项一起重新执行：**60 项通过，0 失败、0 错误、0 跳过**。本轮手机操作已停止，未执行新的手机安装、SAF 导入或 instrumentation；已编译的新 UI 测试不记为设备测试通过。另以真实提取 ZIP 调用产品 `OfflineLibraryImporter` 与 `FileOfflineTemplateStore`，在主机 JVM 使用 AES-GCM 实际落盘：旧 100 张迁移后补入 419 张并更新 100 张，最终 519 张；目录 519 条，六科数量为 67/101/87/111/84/69，重启后全部 7,355 道题可读。再次导入为 0 新增 / 519 更新，没有重复题卡，旧 ID 保留。目录列表只解密一个元数据索引，打开单卡只解密索引和该卡。
@@ -26,7 +56,7 @@ python3 tools/build-android.py -- :protocol:test
 
 这些测试没有连接 `www.xinjiaoyu.com` 或第三方二维码服务，也没有使用任何真实账号、题卡或作业。AES 往返不等于对服务端密文的跨实现验证。
 
-## Android 构建与静态产物检查
+## Android 构建与静态产物检查（1.0.0 历史）
 
 已实际生成最终 Debug、独立签名且经过 R8/资源收缩的 Release，以及 Debug instrumentation 测试 APK。三个 APK 的完整静态核验均通过；Release 与 Debug 证书独立，测试 APK 与 Debug 证书相同，均为最低 API 26 / 目标 API 35。构建脚本、固定版本和复现步骤见 [BUILDING.md](BUILDING.md)。最终交付目录的构建日志及 APK 核验 JSON 是对应交付物的证据；较早日志中的失败、中断或主动取消保留用来解释修正，不代表最终结果。
 

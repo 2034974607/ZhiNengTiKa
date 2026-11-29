@@ -38,6 +38,15 @@ class AppNavigationTest {
     }
 
     @Test
+    fun settingsExposeNativeUpdateAndEncryptedBackupActions() {
+        compose.onNodeWithText("设置").performClick()
+        compose.onNodeWithText("检查原生版更新").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("仅检查原生 Android 版发布").assertIsDisplayed()
+        compose.onNodeWithText("创建加密备份").performScrollTo().assertIsDisplayed()
+        compose.onNodeWithText("恢复加密备份").performScrollTo().assertIsDisplayed()
+    }
+
+    @Test
     fun offlineSyntheticCardNeverOffersSubmission() {
         compose.onNodeWithContentDescription("离线资料库").performClick()
         compose.onNodeWithText("导入题卡").assertIsDisplayed()

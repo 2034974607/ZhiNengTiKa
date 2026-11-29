@@ -2,6 +2,10 @@ package app.zhinengtika.nativeapp.ui
 
 import android.content.Context
 import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Text
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.icons.Icons
@@ -28,6 +32,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
+import app.zhinengtika.nativeapp.data.BackupViewModel
 import app.zhinengtika.nativeapp.data.CredentialVault
 import app.zhinengtika.nativeapp.data.DraftStore
 import app.zhinengtika.nativeapp.data.HistoryStore
@@ -55,7 +60,7 @@ private const val DETAIL = "detail/{code}"
 private const val OFFLINE_DETAIL = "offline-detail/{id}"
 
 @Composable
-fun AppRoot(context: Context) {
+fun AppRoot(context: Context, backupModel: BackupViewModel) {
     val navController = rememberNavController()
     val scope = rememberCoroutineScope()
     val api = remember { StudentApi() }
@@ -68,6 +73,9 @@ fun AppRoot(context: Context) {
     val repository = remember { TemplateRepository(api, cache, historyStore) }
     val snackbar = remember { SnackbarHostState() }
     var themeMode by remember { mutableStateOf(uiPrefs.themeMode()) }
+    val backupState by backupModel.state.collectAsStateWithLifecycle()
+    val backupBusy = backupState.busy
+    BackHandler(enabled = backupBusy) { }
     var account by remember { mutableStateOf<StudentAccount?>(null) }
     var accounts by remember { mutableStateOf<List<StudentAccount>>(emptyList()) }
     var history by remember { mutableStateOf<List<TemplateHistoryEntry>>(emptyList()) }
@@ -79,6 +87,13 @@ fun AppRoot(context: Context) {
     var fetchGeneration by remember { mutableIntStateOf(0) }
     var fetchJob by remember { mutableStateOf<Job?>(null) }
     val currentAccountScope = account?.let(::accountScope)
+
+    LaunchedEffect(backupState.message) {
+        val message = backupState.message ?: return@LaunchedEffect
+        backupState.restoredTheme?.let { themeMode = it }
+        snackbar.showSnackbar(message)
+        backupModel.consumeMessage()
+    }
 
     LaunchedEffect(Unit) {
         try {
@@ -152,6 +167,14 @@ fun AppRoot(context: Context) {
     val showNavigation = currentRoute in setOf(HOME, ACCOUNT, SETTINGS)
 
     ZhiNengTiKaTheme(themeMode = themeMode) {
+        if (backupBusy) {
+            AlertDialog(
+                onDismissRequest = {},
+                title = { Text(if (backupState.restoring) "正在校验并恢复" else "正在创建加密备份") },
+                text = { Text("请勿关闭应用。题卡按块处理；完成后会提示结果。") },
+                confirmButton = {},
+            )
+        }
         Scaffold(
             snackbarHost = { SnackbarHost(snackbar) },
             bottomBar = {
@@ -259,6 +282,9 @@ fun AppRoot(context: Context) {
                             themeMode = mode
                             uiPrefs.setThemeMode(mode)
                         },
+                        backupBusy = backupBusy,
+                        onCreateBackup = backupModel::create,
+                        onRestoreBackup = backupModel::restore,
                         onClearOfflineLibrary = {
                             scope.launch {
                                 try {

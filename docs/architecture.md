@@ -20,6 +20,12 @@ flowchart TD
     Journal --> Cipher
     Vault --> Cipher
     Offline --> Cipher
+    Home --> Updates[原生稳定版更新检查]
+    Updates --> GitHub[GitHub Releases API]
+    Home --> Backup[ViewModel / SAF 备份恢复]
+    Backup --> Archive[protocol: 口令派生 AES-GCM 归档]
+    Archive --> OfflineStore[逐卡暂存 / 原子发布索引]
+    OfflineStore --> Cipher
 ```
 
 ## 模块职责
@@ -33,6 +39,14 @@ flowchart TD
 在线题卡与账号绑定，网络失败时可读取该账号的加密缓存。账号切换会取消过期加载，界面用账号作用域检查结果后才更新。
 
 离线导入和合成示例独立于账号。导入按白名单重建模型，移除旧作答与账号元数据；只读界面没有作业入口，也不加载远端题图。1.0.1 的 `OfflineLibraryImporter` 统一多文件和 ZIP 导入，逐文件解析并汇总一个批次结果；优先选规范化题卡，跳过提取包中的原始重复副本、HTML 和元数据。`FileOfflineTemplateStore` 为每卡保存独立密文，以加密索引保存标题、学科、正文引用和摘要；列表用 `summaries()`，详情用 `card(id)`。更新按编号去重并保留旧 ID；新文件同步后才原子发布索引，旧库完整迁移成功后才清理旧 SharedPreferences 两键。离线文件可以导出为净化后的 HTML，不能通过导入内容伪造在线提交上下文。
+
+## 更新与便携备份
+
+`NativeReleaseChecker` 不依赖学生 API 客户端；使用独立无凭证 OkHttp 客户端分页读取 GitHub Releases，只选择 `native-vN.N.N` 稳定发布。可取消协程绑定真实 HTTP Call，取消后停止读取与后续页；响应大小、JSON 深度、页数和请求耗时受限。发布页链接由固定仓库与已校验标签构造，不信任响应中的任意下载链接。下载、安装由浏览器和 Android 处理。
+
+`BackupViewModel` 使用 Application context 与保留的协程作用域管理备份任务，跨 Activity 配置重建继续执行；口令只留内存，用完清除 CharArray，不写 Bundle。`OfflineDataBackup` 在 SAF 上操作文件。创建时通过 `withBackupSnapshot` 持有库锁、只解密一次索引并逐卡读取；`OfflineBackupArchive` 将目录和题卡作为独立帧流式写入口令派生的 AES-256-GCM 记录，不导出 Keystore 密钥或账号数据。
+
+恢复先完整检查档案，再重新打开并校验；每条目录先验字段和唯一性，每卡检查 JSON/题树预算，归档必须验证认证终止块与原始 EOF。`replaceAll` 独立于受损旧索引暂存新卡，使用新设备密钥加密，在取消检查后只提交一次替换索引；失败清理暂存文件，原库在提交前保持可读。目录按备份精确保留，不从题卡重新生成。索引提交后尽力清理旧文件，再单独更新主题；没有全应用事务或突然断电目录持久性的承诺。范围与容量见[更新与备份说明](backup-and-updates.md)。
 
 ## 草稿与不可逆请求
 
